@@ -7,6 +7,9 @@
 > へ切り出されています。最新のソース・ビルド方法はそちらのREADME.mdを
 > 参照してください。`hdmi_bridge/phase2_receiver/`には診断用の過去ビルド
 > 成果物のみ残しています。
+> 現在の配線(受信側のハードウェアリセット線 GP13 を含む)と、受信側の SW4 による
+> 再起動は [doc/hardware_guide.md](../doc/hardware_guide.md) の「7. HDMI ミラー出力」
+> を参照してください。下記の配線表は開発当時のものです。
 
 本体MSXエミュレータ(`src/`, `mp/`)とは独立した、HDMI出力専用Pico 2向けのサブプロジェクト。
 詳しい経緯・全体計画は `doc/hdmi_output_feasibility.md` を参照。

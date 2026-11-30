@@ -100,6 +100,44 @@ def swap_cartridge(msx_module, canvas, cursor, items, rom_dir, cart_path,
     return selected, None
 
 
+def read_real_cartridge(msx_module, canvas, cursor, items):
+    # "Read Real Cartridge": dump the cart in the KZ80-MSXCTRG's SLOT-A
+    # through cart_bridge (UART0, GP0/GP1 — see mp/msx_cartlink.py), save
+    # it under /sd/msx/cart/, then load and reset exactly like Swap
+    # Cartridge. Returns (path, None) or (None, message); never raises.
+    import msx_cartlink
+
+    def status(msg):
+        _draw_runtime_menu(canvas, cursor, msg[:31], items=items)
+
+    _prev_hdmi = hdmi_suspend()
+    _prev_lcd  = lcd_suspend()
+    try:
+        try:
+            try:
+                scratch = msx_module.get_scratch_view()
+            except Exception:
+                scratch = None
+            path, kind, size = msx_cartlink.dump_to_sd(scratch=scratch, status=status)
+        except Exception as e:
+            return None, f"Bridge: {e}"
+        try:
+            import gc
+            status("Loading...")
+            msx_module.eject_cart(0)
+            gc.collect()
+            log_mem("before bridge load_cart_smart()")
+            if not load_cart_smart(msx_module, 0, path):
+                return None, "load_cart() failed"
+        except Exception as e:
+            return None, f"Load failed: {e}"
+    finally:
+        lcd_resume(_prev_lcd)
+        hdmi_resume(_prev_hdmi)
+    msx_module.reset()
+    return path, None
+
+
 def _confirm_reset(canvas, usb_host_mod, action_msg):
     # Full-screen Y/N prompt before rebooting the MCU. ENTER confirms;
     # ESC (or anything else) cancels. Drawn directly rather than via

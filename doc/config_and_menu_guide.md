@@ -20,6 +20,7 @@ USBキーボードで **左右いずれかの GUI キー（Windowsキー/Command
 | **Load State** | 保存済みの世代一覧から選んで状態を復元する |
 | **Audio Settings** | 音量・オーディオフィルタをリアルタイム調整するサブ画面を開く（下記参照） |
 | **Display Settings** | LCD/HDMIの表示先切替・フレームスキップ・LCDパネル種別・回転・HDMIボーレートを調整するサブ画面を開く（下記参照） |
+| **Bluetooth** | （Pico 2 W用ファームウェア`pico2w`のみ表示）Bluetoothキーボードのペアリング・削除画面を開く。詳細は [bluetooth_keyboard.md](bluetooth_keyboard.md) |
 | **Reset MSX** | Z80をリセットする（カートリッジは変更しない） |
 | **Resume** | メニューを閉じてゲームプレイに戻る（ESCと同じ） |
 
@@ -36,13 +37,13 @@ Volume は 0〜256（16刻み）、Filter は 0〜8（1刻み）の範囲で調�
 
 ### Display Settings サブ画面
 
-LCDとHDMIは排他表示（同時出力はできない）。項目は上から: `Display`（`LCD`/`HDMI`切替、即座に反映）、`Frame Skip`（HDMI送信の間引き、即座に反映）、`LCD Panel`（パネル機種、再起動後に反映）、`Rotate`（0/180、再起動後に反映）、`HDMI Baud`（再起動後に反映）、`Reinit <LCD/HDMI> now`（現在使用中の側をその場で再初期化 — メニューを開かず同じことができる **GUI+ESC** ホットキーもある）。
+LCDとHDMIは排他表示（同時出力はできない）。項目は上から: `Display`（`LCD`/`HDMI`切替、即座に反映）、`Frame Skip`（HDMI送信の間引き、即座に反映）、`LCD Panel`（パネル機種、再起動後に反映）、`Rotate`（0/180、再起動後に反映）、`HDMI Baud`（再起動後に反映）、`Reinit Display now`（LCDとHDMIを両方その場で再初期化 — HDMIの映像がおかしくなったときにGUI+PでLCDへ切り替え、LCD画面からHDMIをリセットできる。HDMIブリッジのないボードではLCDのみ。なお **GUI+ESC** ホットキーはメニューを開かずに現在使用中の側だけを再初期化する）。
 
 | 操作 | 動作 |
 | :--- | :--- |
 | ↑/↓ | 項目切替 |
 | ←/→ | 選択中項目の値を調整（`Display`/`Frame Skip`は即座に反映） |
-| ENTER | `Reinit ... now`にカーソルがある場合はその場で再初期化を実行（画面は閉じない）。それ以外の項目にカーソルがある場合は現在の値を`msx.ini`に書き込んで保存し、画面を閉じる |
+| ENTER | `Reinit Display now`にカーソルがある場合はその場で再初期化を実行（画面は閉じない）。それ以外の項目にカーソルがある場合は現在の値を`msx.ini`に書き込んで保存し、画面を閉じる |
 | ESC | 保存せずに画面を閉じる |
 
 ---
@@ -100,6 +101,8 @@ hdmi_baud=8000000
 | `fm_volume` | `256` | FM音源の音量（0-1024） |
 | `fm_rom` | （なし） | FM-BIOSのパス。FM-PACのイメージ（`fmpac.rom`、先頭16KBだけを使う）または16KBのMSX-MUSIC ROMをカートスロット2に置く（Cヒープを16KB使う）。後述「4.2 FM音源」 |
 | `fm_id` | `off` | `on` にすると、空のスロット2が `"APRLOPLL"` のIDだけを返す（BIOSは無い）。FM-BIOSを呼ぶソフト（R-Type等）は止まるため既定はoff |
+| `bluetooth` | `on` | （`pico2w`のみ）`off`にすると起動時にBluetoothを始めない。記憶済みのキーボードがなく`bt_pair_on_boot=off`のときも始めない。[bluetooth_keyboard.md](bluetooth_keyboard.md)参照 |
+| `bt_pair_on_boot` | `off` | （`pico2w`のみ）`on`にすると起動時、ROM選択の前にBluetoothのペアリング画面を開く（記憶済みのキーボードが接続すれば閉じる） |
 | `ext` | （なし） | `off` を指定すると `/sd/msx/ext/` と `/ext/` の拡張モジュール読み込みをスキップする。拡張を1つも使わない`cart`モードのセッションでサブルーチンフック機構自体のわずかなオーバーヘッド（後述）を完全に避けたい場合に指定する。`mode=disk`のDSKCHGフック（FDDのディスク差し替え検出に必須）はこの設定の影響を受けない |
 
 `mode=disk` は実行時メニューで「Swap Cartridge」の代わりに「Swap Disk」が表示され、`.DSK` イメージのホットスワップができる（`mp/msx_fdd.py`のDSKCHGフックにより、MSX-DOS/Disk BASIC側が自動的に新しいディスクを認識する。リセットは不要）。Disk BASICのSAVE/LOAD、および完全なMSX-DOS起動（MSXDOS.SYS/COMMAND.COMのロード、両面アクセス）を実機で確認済み。単一ドライブ・標準3.5インチDD（360KB/720KB）ジオメトリのみ対応。
@@ -161,5 +164,6 @@ YM2413をエミュレータ内で合成し（emu2413）、PSG・SCCと同じPWM�
 ## 関連ドキュメント
 
 - `usage_guide.md` — 初期セットアップから起動までの全体的な使い方
+- `bluetooth_keyboard.md` — Bluetoothキーボード（Pico 2 Wのみ）
 - `extension_api.md` — `msx` モジュールのプログラム的なAPI
 - `dev_guide.md` — 新しい設定キー・メニュー項目を追加する開発者向け手順

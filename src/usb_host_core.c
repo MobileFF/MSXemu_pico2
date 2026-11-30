@@ -131,8 +131,58 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
   tuh_hid_receive_report(dev_addr, instance);
 }
 
+/* Second keyboard source (2026-11-29): Bluetooth keyboards (Pico 2 W —
+ * mp/bt_keyboard.py via usb_host.inject_report(), src/modbt_classic.c
+ * directly) store their latest 8-byte boot report here. Both sources are
+ * level-based (a report is "what is held now"), so
+ * usb_host_core_get_hid_report() simply merges them: modifiers OR'ed,
+ * key codes from the USB keyboard first, then the Bluetooth keyboard's
+ * that aren't already there, up to the report's 6 slots. Every reader
+ * (msx_keymap.apply_hid_report(), the menus' key polling in
+ * modmsx_ui.c, the GUI+key hotkeys in msx_app.py) therefore sees both
+ * keyboards without any change of its own. */
+static uint8_t ext_hid_report[8] = {0};
+static uint8_t merged_hid_report[8] = {0};
+
+void usb_host_core_inject_report(const uint8_t *r) {
+  /* ErrorRollOver (too many keys held): keep the current state. */
+  if (r[2] == 0x01) {
+    return;
+  }
+  memcpy(ext_hid_report, r, 8);
+}
+
 const uint8_t *usb_host_core_get_hid_report(void) {
-  return last_hid_report;
+  uint8_t *m = merged_hid_report;
+  m[0] = last_hid_report[0] | ext_hid_report[0];
+  m[1] = 0;
+  int n = 0;
+  for (int i = 2; i < 8; i++) {
+    uint8_t k = last_hid_report[i];
+    if (k != 0) {
+      m[2 + n++] = k;
+    }
+  }
+  for (int i = 2; i < 8 && n < 6; i++) {
+    uint8_t k = ext_hid_report[i];
+    if (k < 0x04) {
+      continue;   /* 0 = none, 1-3 = error codes */
+    }
+    bool dup = false;
+    for (int j = 0; j < n; j++) {
+      if (m[2 + j] == k) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      m[2 + n++] = k;
+    }
+  }
+  while (n < 6) {
+    m[2 + n++] = 0;
+  }
+  return m;
 }
 
 #if defined(MSX_BOARD_PIZERO) || defined(MSX_USE_PIO_USB_HOST)

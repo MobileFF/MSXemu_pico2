@@ -21,6 +21,12 @@ void usb_host_core_force_reconnect(void);
  * Layout: [modifier, reserved, keycode×6]  (USB HID boot protocol) */
 const uint8_t *usb_host_core_get_hid_report(void);
 
+/* Feed an 8-byte boot keyboard report from a second keyboard (Bluetooth,
+ * 2026-11-29). Merged with the USB keyboard's by
+ * usb_host_core_get_hid_report(); pass 8 zero bytes to release every key
+ * this source holds. */
+void usb_host_core_inject_report(const uint8_t *r);
+
 #if defined(MSX_BOARD_PIZERO) || defined(MSX_USE_PIO_USB_HOST)
 /* Real-hardware bring-up diagnostic, originally Phase 4 (pizero's
  * onboard PIO-USB) — see usb_host_core.c's own comment. Equally

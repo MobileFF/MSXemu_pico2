@@ -25,3 +25,8 @@ __pycache__/
 build/
 build-*/
 *.pyc
+
+# Cartridge images dumped with tools/cart_dump.py — personal backups only,
+# never published.
+*.rom
+*.ROM

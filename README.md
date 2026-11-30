@@ -17,8 +17,10 @@ Z80 CPU・TMS9918A VDP・AY-3-8910 PSGを搭載した MSX1 をエミュレート
 - **FM音源(MSX-MUSIC)**: YM2413を内蔵([emu2413](https://github.com/digital-sound-antiques/emu2413))。Pico 2ではcore1で合成。`fm_rom=`でFM-BIOSを読み込むと、MSX-MUSIC対応ソフトがFMで鳴る。FM-PACのカートリッジイメージ(`_FMPAC`のメニュー)にも対応。
 - **ストレージ**: SDカードからのBIOS/カートリッジROM読み込み、ゼロコピー設計によるステートセーブ/ロード(RAM・VRAM込み)をサポート。
 - **実行時メニュー**: USBキーボードの GUI+F7 でオンスクリーンメニューを起動。カートリッジ交換、セーブ/ロード、リセット、音量/音質調整、表示設定(LCD/HDMI切替含む)をゲームを止めずに操作可能。
+- **Bluetoothキーボード(Pico 2 Wのみ)**: Pico 2 W用ファームウェア(`bldfrm_msx.sh pico2w`)では、BLE/Bluetooth ClassicのキーボードをUSBキーボードと併用できる([doc/bluetooth_keyboard.md](doc/bluetooth_keyboard.md)参照)。
 - **ジョイスティック対応**: ATARI/MSX 9ピンジョイスティック(JOY1)の方向キー・トリガーA/Bに対応。
 - **オプションのHDMI出力**: 2台目のPico 2 + PICO-HDMI-PLUSを使い、映像をHDMI経由でも出力可能([hdmi_bridge/README.md](hdmi_bridge/README.md)参照)。
+- **実ROMカートリッジの読み出し(実機未確認)**: 2台目のPico 2とKZ80-MSXCTRGスロット基板で、手持ちのカートリッジを`.rom`ファイルに保存できる([doc/cart_bridge.md](doc/cart_bridge.md)参照)。
 
 ## 制限事項
 
@@ -48,6 +50,8 @@ Z80 CPU・TMS9918A VDP・AY-3-8910 PSGを搭載した MSX1 をエミュレート
 - [設定・実行時メニュー リファレンス](doc/config_and_menu_guide.md) - `msx.ini`設定キー・実行時メニュー・ホットキーの詳細リファレンス
 - [Memory Map](doc/memory_map.md) - セーブステートのバイナリレイアウト
 - [Memory Usage](doc/memory_usage.md) - ヒープメモリ使用量の内訳
+- [Bluetoothキーボード](doc/bluetooth_keyboard.md) - Pico 2 W用ファームウェアでのBluetoothキーボードのペアリング・設定・しくみ
+- [cart_bridge](doc/cart_bridge.md) - 実ROMカートリッジ読み出し(KZ80-MSXCTRG + Pico 2)の配線・使い方・通信プロトコル
 
 *(英語版ドキュメントは `_en.md` サフィックスのファイルを参照してください)*
 
@@ -59,6 +63,7 @@ MSX_emu_pico2/
 ├── mp/                      # MicroPython コード (起動フロー・メニュー・キーマップ)
 ├── doc/                     # ドキュメント & ガイド
 ├── hdmi_bridge/             # オプションのHDMI出力ブリッジ(送信側)関連資料
+├── cart_bridge/             # 実ROMカートリッジ読み出し用ファームウェア(2台目のPico 2)
 ├── sample/                  # サンプルBASICプログラム等
 └── README.md                # 本ファイル
 ```

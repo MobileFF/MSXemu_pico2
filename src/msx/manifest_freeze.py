@@ -81,6 +81,13 @@ freeze(
         "msx_runtime_menu.py",
         "msx_save_slots.py",
         "msx_display_settings.py",
+        # 2026-11-20: cart_bridge plan 2 (Read Real Cartridge / cart=bridge)
+        "msx_cartlink.py",
+        # 2026-11-29: Bluetooth keyboards (Pico 2 W "pico2w" firmware only;
+        # on other firmware `import bt_keyboard` raises ImportError at its
+        # own `import bluetooth`, and nothing imports msx_bt_menu there)
+        "bt_keyboard.py",
+        "msx_bt_menu.py",
         # 2026-10-17: main.py's own ~1300-line body, split out verbatim
         # into msx_app.py specifically so it could be added here — see
         # msx_app.py's own header comment and doc/memory_usage.md §9 for

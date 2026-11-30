@@ -363,3 +363,22 @@ if __name__ == '__main__':
 
 - **过去の失敗は「原因不明のまま撤回」だったため、「似た条件がなくなったから大丈夫」という推測だけで前へ進めるべきではない**: ユーザー指摘のREPLトランスポートの変化は有力な仮説だが、plain pico2は当時と同じUART REPLのままであり、そもそもpico2での実績が無い以上、新規の実機検証と同等に慎重に扱う。
 - **1ファイル・2ボードまで刻んだ上で、仮説検証になるよう意図的に組み合わせを選ぶ**: pizeroを除外しつつpico2_piousbを加えたのは、単にリスクを均等に避けるためではなく、「UART REPL(pico2) vs CDC REPL(pico2_piousb)」という条件の違いを意図的に作ることで、§9.2の仮説(REPLトランスポートが原因かどうか)を実機データで直接比較できるようにするため。
+
+## 10. 2026-11-30: Pico 2 W(Bluetooth キーボード)版の GC ヒープ実測
+
+Pico 2 W 用ファームウェア(`bldfrm_msx.sh pico2w`)は、lwIP・BTstack・CYW43 ドライバの分だけ静的 RAM が約 45KB 増え、GC ヒープはビルド時点で 41,428 B(pico2 は 65,892 B)になる。詳細とその対策(lwIP の最小化、リンカスクリプトの GC ヒープ下限 64KB→40KB)は [bluetooth_keyboard.md](bluetooth_keyboard.md) §4 を参照。
+
+**FPS 表示に `mem:` を追加**: 2026-11-30 から、シリアルに 1 秒ごとに出る FPS の行の末尾に `mem: <gc.mem_free()>` を出す。`log_mem()` が節目でしか値を出さないのに対し、ゲーム中の推移を見られる。`gc.collect()` を呼んでいない時点の値なので、使い終わったオブジェクトの分だけ回収されるまで少しずつ下がっていくのは正常(メニューを開くなど `gc.collect()` が走ると戻る)。戻った後の値が回を追って下がっていく場合だけがリークの疑い。
+
+実機(Pico 2 W、BLE キーボード接続、`MSX_jp.rom` + `ANTADV.ROM`、`ext=off`)での値:
+
+| 計測タイミング | 空き |
+| :--- | ---: |
+| `boot, after main.py/msx_menu.py compiled` | 33,488 B |
+| `after Bluetooth start` | 24,064 B |
+| `after BIOS load` | 26,880 B |
+| `after cart load` | 26,256 B |
+| ゲーム中の FPS 行の `mem:`(約 13 秒間) | 22,288 → 11,648 B |
+| `after msx_runtime_menu import`(`gc.collect()` 後) | 25,600 B |
+
+Bluetooth の開始で約 9KB を使うが、回収後の空きはカートリッジ読み込み直後とほぼ同じ約 25KB に戻っており、定常的な使用量は増えていない。FPS は 59.8(busy 90%)で、pico2 と変わらない。

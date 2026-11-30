@@ -20,6 +20,7 @@ Controls: **Up/Down** to move between items, **ENTER** to select, **ESC** to clo
 | **Load State** | Pick a generation from the saved list and restore it |
 | **Audio Settings** | Opens a sub-screen for live-adjusting volume and the audio filter (see below) |
 | **Display Settings** | Opens a sub-screen for switching between LCD/HDMI output, frame skip, LCD panel model, rotation, and HDMI baud (see below) |
+| **Bluetooth** | (Pico 2 W firmware `pico2w` only) Opens the screen for pairing and forgetting Bluetooth keyboards. See [bluetooth_keyboard_en.md](bluetooth_keyboard_en.md) |
 | **Reset MSX** | Resets the Z80 (does not change the loaded cartridge) |
 | **Resume** | Closes the menu and resumes gameplay (same as ESC) |
 
@@ -36,13 +37,13 @@ Volume ranges 0-256 (in steps of 16); Filter ranges 0-8 (in steps of 1).
 
 ### Display Settings Sub-Screen
 
-LCD and HDMI are mutually exclusive (no simultaneous output). Fields, top to bottom: `Display` (`LCD`/`HDMI`, live), `Frame Skip` (HDMI send throttling, live), `LCD Panel` (restart-only), `Rotate` (0/180, restart-only), `HDMI Baud` (restart-only), and `Reinit <LCD/HDMI> now` (reinitializes the currently active side in place — the **GUI+ESC** hotkey does the same thing without opening any menu).
+LCD and HDMI are mutually exclusive (no simultaneous output). Fields, top to bottom: `Display` (`LCD`/`HDMI`, live), `Frame Skip` (HDMI send throttling, live), `LCD Panel` (restart-only), `Rotate` (0/180, restart-only), `HDMI Baud` (restart-only), and `Reinit Display now` (reinitializes both LCD and HDMI in place, so after a broken HDMI picture you can switch to the LCD with GUI+P and reset HDMI from the LCD screen; LCD only on boards without an HDMI bridge. The **GUI+ESC** hotkey, by contrast, reinitializes only the currently active side, without opening any menu).
 
 | Control | Behavior |
 | :--- | :--- |
 | Up/Down | Switch fields |
 | Left/Right | Adjust the selected field's value (`Display`/`Frame Skip` take effect immediately) |
-| ENTER | With the cursor on `Reinit ... now`, performs the reinit in place (the screen stays open). On any other field, writes the current values to `msx.ini` and closes the screen |
+| ENTER | With the cursor on `Reinit Display now`, performs the reinit in place (the screen stays open). On any other field, writes the current values to `msx.ini` and closes the screen |
 | ESC | Closes the screen without saving |
 
 ---
@@ -100,6 +101,8 @@ hdmi_baud=8000000
 | `fm_volume` | `256` | FM level (0-1024) |
 | `fm_rom` | (none) | Path to an FM-BIOS: an FM-PAC image (`fmpac.rom`, only its first 16KB is used) or a 16KB MSX-MUSIC ROM, placed in cart slot 2 (uses 16KB of C heap). See "4.2 FM Sound" below |
 | `fm_id` | `off` | `on` makes an empty slot 2 answer just the `"APRLOPLL"` ID (no BIOS behind it). Software that calls the FM-BIOS (R-Type etc.) hangs with it, so it's off by default |
+| `bluetooth` | `on` | (`pico2w` only) `off`: don't start Bluetooth at boot. It is also not started when no keyboard is remembered and `bt_pair_on_boot=off`. See [bluetooth_keyboard_en.md](bluetooth_keyboard_en.md) |
+| `bt_pair_on_boot` | `off` | (`pico2w` only) `on`: open the Bluetooth pairing screen at boot, before the ROM selector (it closes when a remembered keyboard connects) |
 | `ext` | (none) | Set to `off` to skip loading `/sd/msx/ext/` and `/ext/` extension modules. Use this to fully avoid the subroutine hook mechanism's small overhead (see below) for a `cart`-mode session that doesn't use any extension. `mode=disk`'s own DSKCHG hook (required for FDD disk-swap detection) is unaffected by this setting |
 
 Under `mode=disk`, the runtime menu shows "Swap Disk" in place of "Swap Cartridge", for hot-swapping the mounted `.DSK` image (the DSKCHG hook in `mp/msx_fdd.py` lets MSX-DOS/Disk BASIC notice the new disk on its own — no reset needed). Verified on real hardware: Disk BASIC SAVE/LOAD, and a full MSX-DOS boot (MSXDOS.SYS/COMMAND.COM load, both disk sides). Single drive, standard 3.5" DD (360KB/720KB) geometry only.
@@ -161,5 +164,6 @@ Wired per `hardware_guide_en.md`, joystick input is reflected through the same p
 ## Related Documentation
 
 - `usage_guide_en.md` — the overall walkthrough from initial setup to boot
+- `bluetooth_keyboard_en.md` — Bluetooth keyboards (Pico 2 W only)
 - `extension_api_en.md` — the `msx` module's programmatic API
 - `dev_guide_en.md` — developer steps for adding new config keys or menu items

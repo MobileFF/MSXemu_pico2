@@ -24,6 +24,7 @@
 #   chmod +x bldfrm_msx.sh   (see NOTE below — may not persist on this filesystem)
 #   ./bldfrm_msx.sh                   # Pico 2, PIO-USB host (GP4/GP5) (default — see 2026-10-17 below)
 #   ./bldfrm_msx.sh pico2             # Pico 2, PIO-USB host (GP4/GP5), explicit
+#   ./bldfrm_msx.sh pico2w            # Pico 2 W, PIO-USB host + Bluetooth keyboards (2026-11-29)
 #   ./bldfrm_msx.sh pico2_nativeusb   # Pico 2, native USB host — see 2026-10-11
 #                                     # section below
 #   ./bldfrm_msx.sh pizero            # Waveshare RP2350-PiZero
@@ -96,12 +97,25 @@ case "${TARGET}" in
         BOARD_DIR_ARG=""
         UF2_NAME="firmware_msx_nativeusb.uf2"
         ;;
+    pico2w)
+        # 2026-11-29: Raspberry Pi Pico 2 W — the same wiring and PIO-USB
+        # keyboard (GP4/GP5) as "pico2", plus Bluetooth keyboards (BLE
+        # and Classic) through the onboard CYW43 radio, ported from the
+        # sibling PB-1000 emulator (mp/bt_keyboard.py, src/modbt_sm.c,
+        # src/modbt_classic.c; see micropython_msx.cmake's section 0b).
+        # The radio uses GP23/24/25/29 internally; none of them is used
+        # by this project's pico2 wiring. Does not run on a plain Pico 2
+        # (no radio) — use "pico2" there.
+        MP_BOARD="RPI_PICO2_W"
+        BOARD_DIR_ARG=""
+        UF2_NAME="firmware_msx_pico2w.uf2"
+        ;;
     pizero)
         MP_BOARD="WAVESHARE_RP2350_PIZERO"
         UF2_NAME="firmware_msx_pizero.uf2"
         ;;
     *)
-        echo "ERROR: unknown target '${TARGET}' (expected: pico2, pico2_nativeusb, pizero)"
+        echo "ERROR: unknown target '${TARGET}' (expected: pico2, pico2w, pico2_nativeusb, pizero)"
         exit 1
         ;;
 esac
@@ -189,7 +203,8 @@ fi
 # flipped to "pico2" when PIO-USB became the default pico2 target (see
 # this file's own header comment). pico2_nativeusb (the renamed former
 # default) is the one that now skips this block.
-if [ "${TARGET}" = "pico2" ]; then
+# 2026-11-29: "pico2w" uses the same PIO-USB keyboard wiring.
+if [ "${TARGET}" = "pico2" ] || [ "${TARGET}" = "pico2w" ]; then
     export CFLAGS_EXTRA="${CFLAGS_EXTRA:-} -DMSX_USE_PIO_USB_HOST=1"
     export CMAKE_ARGS="${CMAKE_ARGS:-} -DUSE_PIO_USB=ON"
 fi
@@ -610,7 +625,7 @@ MICROPY_C_HEAP_SIZE_VAL=81920
 # on this exact variant's build. Reverted to 65536, the real
 # pre-2026-10-17 value for this board, matching MSX_CART_VICTIM_SLOTS's
 # revert to 0 in msx_core.h.
-if [ "${TARGET}" = "pico2" ]; then
+if [ "${TARGET}" = "pico2" ] || [ "${TARGET}" = "pico2w" ]; then
     MICROPY_C_HEAP_SIZE_VAL=65536
 fi
 make -C "${MP_RPI_PORT}" \

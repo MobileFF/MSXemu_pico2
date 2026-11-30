@@ -125,6 +125,34 @@ For the `bldfrm_msx.sh pico2` (plain, default) target, wire the board as follows
 - **Practical note (from a sibling project's own real-hardware bring-up)**: a temporary breadboard wiring combined with an external pull-down resistor was found to make SETUP packets (short control transfers) succeed while DATA-IN packets (longer transfers) frequently failed with CRC/receive errors. Prefer a solid connection (e.g. soldered to perfboard) over a breadboard for this wiring.
 - Since the keyboard moves to PIO-USB on GP4/GP5 with this build, **do not flash it onto a Pico 2 that hasn't been wired this way** — the keyboard will simply not respond. Use the default `pico2` target (native USB host) for a normal Pico 2.
 
+### 7. HDMI Mirror Output (optional, second Pico 2 + PICO-HDMI-PLUS)
+
+Video can be output to an HDMI monitor through a second Raspberry Pi Pico 2 (the receiver) with an HDMI
+output addon (e.g. PICO-HDMI-PLUS) (`display=hdmi` in `msx.ini`; LCD and HDMI are exclusive outputs). For the
+receiver firmware and its wiring (HSTX output → HDMI addon), see the separate project
+[`hdmi_bridge_receiver`](https://github.com/MobileFF/hdmi_bridge_receiver). The receiver must be a Pico 2
+(RP2350).
+
+| Signal | Main Pico 2 | Receiver Pico 2 | Notes |
+| :--- | :--- | :--- | :--- |
+| SCK | GP10 | GP2 | SPI1, shared with the LCD and SD card |
+| MOSI | GP11 | GP0 | SPI1, shared with the LCD and SD card |
+| CS | GP28 | GP1 | HDMI only |
+| RESET | GP13 | RUN | Hardware reset of the receiver (see below) |
+| GND | GND | GND | Common ground |
+
+**Reset line (GP13 → receiver RUN)**: the receiver is powered separately, so restarting only the main unit
+does not re-initialise it (the old picture remains, the HDMI output stays broken, etc.). So every time the
+main unit initialises HDMI (at boot, when switching to HDMI from the menu, Display Settings' "Reinit Display
+now", GUI+ESC), it drives GP13 low for 20 ms to reset the receiver through its RUN pin, then waits 100 ms
+before sending. GP13 idles as Hi-Z, and the receiver board's pull-up keeps RUN high. No change to the
+receiver firmware is needed. Leaving it unwired does no harm (the receiver is then re-initialised with SW4
+below, or by power-cycling it).
+
+**SW4 on the receiver (PICO-HDMI-PLUS)**: the receiver firmware restarts the receiver when SW4 on the
+PICO-HDMI-PLUS is held for 1 second. Use it to re-initialise only the receiver when the reset line is not
+wired.
+
 ## Wiring Notes
 
 - **SPI sharing**: the LCD and SD card's CS (chip select) pins must be independent GPIOs. Drive all CS pins HIGH at startup before initializing anything (the firmware does this automatically).

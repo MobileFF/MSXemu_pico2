@@ -65,6 +65,10 @@
 #   fm_volume=256
 #   fm_rom=/sd/msx/fmpac.rom
 #   scc_volume=256
+#   # cart=bridge: read the real cartridge in a KZ80-MSXCTRG slot through
+#   # cart_bridge over UART0 (GP0 TX / GP1 RX, 2Mbps), save it as
+#   # /sd/msx/cart/cart_<crc32>.rom and boot it — see mp/msx_cartlink.py
+#   # and doc/cart_bridge.md (plan 2). Default pico2 (PIO-USB) build only.
 #   # omit 'cart' to show the interactive ROM selector at boot (browses from
 #   # the SD root incl. subfolders; UP/DOWN move, ENTER opens a folder/picks
 #   # a ROM, ESC goes up a level/cancels at the root)
@@ -477,7 +481,7 @@ def _init_hdmi_output():
     # switches to 'hdmi' live (boot may have started on 'lcd', which never
     # initializes HDMI hardware at all — see the exclusive boot logic in
     # run()); idempotent, safe to call more than once (e.g. if HDMI was
-    # already the active side at boot, or the user picked "Reinit HDMI
+    # already the active side at boot, or the user picked "Reinit Display
     # now" — see msx_display_settings.py's show() docstring for why that
     # exists).
     msx.hdmi_reset_init(HDMI_RESET_PIN)
@@ -496,7 +500,7 @@ def _init_lcd_output():
     # panel's own init/reset sequence entirely — see run()). Idempotent:
     # msx.init_display_hardware() always re-runs the full panel reset
     # sequence, harmless to repeat (e.g. if LCD was already the active side
-    # at boot, or the user picked "Reinit LCD now").
+    # at boot, or the user picked "Reinit Display now").
     msx.init_display_hardware(
         SPI_ID, SPI_BAUD, SPI_MOSI, SPI_SCK,
         SPI_CS, SPI_DC, SPI_RST, SPI_BL,
@@ -580,6 +584,21 @@ def poll_keyboard():
         # internally and which already does). Same reasoning as GUI+F7's
         # wait_display() call below.
         msx.wait_display()
+        # Blank the side being switched AWAY from so it doesn't keep
+        # showing the last game frame (2026-11-29, same as Display
+        # Settings' Display field). LCD: one black frame while it's
+        # still the active side (msx_ui is a C module, no compile cost;
+        # the game overwrites the framebuffer next frame anyway), then
+        # the backlight goes off below. HDMI: clear_hdmi() (no-op if HDMI
+        # was never initialized; skipped on boards with no HDMI bridge).
+        if _display_mode == 'lcd':
+            from msx_ui import MenuCanvas, C_BLACK
+            _c = MenuCanvas(msx)
+            _c.clear(C_BLACK)
+            _c.flush()
+            msx.set_backlight(False)
+        elif _hdmi_scale:
+            msx.clear_hdmi()
         _display_mode = 'lcd' if _display_mode == 'hdmi' else 'hdmi'
         set_display_state(_display_mode)
         if _display_mode == 'hdmi':
@@ -801,6 +820,7 @@ def run():
     # fully identified (memory pressure, C stack size, and call depth were
     # all ruled out individually) — this is a confirmed-working structural
     # fix, not a fully explained one.
+    _ensure_cpu_clock()
     _init_msx_state()
     # 2026-10-03 real-hardware finding: msx_menu.py's shared 4KB Mega ROM
     # scratch buffer (get_rom_load_buf()) used to allocate lazily, on
@@ -844,12 +864,81 @@ def run():
     # confirmed this specific reordering fixes it on real hardware.
     _boost_clock_and_start_usb()
     init_joystick()
+    _start_bluetooth(cfg)
     if not _load_bios(cfg, has_sd):
         return
     if not _load_cart_or_disk(cfg, has_sd):
         return
     _init_audio_and_ext(cfg)
     _main_loop()
+
+
+def _start_bluetooth(cfg):
+    # 2026-11-29: Bluetooth keyboards (Pico 2 W "pico2w" firmware only —
+    # ported from the sibling PB-1000 emulator, see mp/bt_keyboard.py).
+    # Started after USB (PIO-USB must claim its pio0 program slot at
+    # offset 0 before the radio's PIO SPI driver takes any PIO space) and
+    # before the ROM selector, so a Bluetooth keyboard can already drive
+    # it. Key reports reach every reader through usb_host's merged
+    # report, so nothing else in this file changes. Never fatal: on any
+    # failure the emulator simply runs without Bluetooth.
+    #   msx.ini  bluetooth=on|off       (default on)
+    #            bt_pair_on_boot=on|off (default off) — open the pairing
+    #            screen at boot unless a remembered keyboard connects first
+    try:
+        import bt_keyboard
+    except ImportError:
+        return   # firmware without Bluetooth (not "pico2w")
+    gc.collect()
+    try:
+        kbd = bt_keyboard.boot_start(cfg)
+    except Exception as e:
+        print(f"[BT] start failed: {e!r}")
+        return
+    log_mem("after Bluetooth start")
+    if kbd is None or not kbd.pair_on_boot:
+        return
+    # Give a remembered keyboard a moment to reconnect on its own first.
+    t0 = time.ticks_ms()
+    while kbd.connected_name is None and time.ticks_diff(time.ticks_ms(), t0) < 3000:
+        time.sleep_ms(100)
+    if kbd.connected_name is not None:
+        return
+    try:
+        import msx_bt_menu
+        msx_bt_menu.run_pairing_screen(msx, usb_host, kbd, accept_known=True)
+    except Exception as e:
+        print(f"[BT] pairing screen failed: {e!r}")
+
+
+_CPU_FREQ_PICO2 = 250_000_000
+
+
+def _ensure_cpu_clock():
+    # 2026-11-30: the 250MHz overclock used to live only in boot.py. A
+    # Pico 2 W that had been used by the PB-1000 emulator kept that
+    # project's boot.py (flashing a .uf2 never touches the filesystem), so
+    # the clock stayed at the 150MHz default and the game ran at ~40 FPS
+    # with nothing on the console to say why. Doing it here as well puts
+    # it in the frozen firmware: boot.py's call stays (harmless when it
+    # already ran — this then does nothing), and GP28's early pull-up
+    # stays in boot.py, where it is set as early as possible.
+    # pico2 boards only (pico2, pico2 PIO-USB, pico2w all report "pico2"),
+    # same condition as boot.py; pizero is left alone (its DVI output sets
+    # its own 252MHz in disp_dvi.c). Must run before init_usb(): on the
+    # native-USB build usb_host.init() then lowers clk_sys to 240MHz for
+    # the USB PHY, as before. machine.freq() raises the flash divider
+    # before raising the clock, so this is safe to call at any point.
+    if BOARD != "pico2":
+        return
+    try:
+        old = machine.freq()
+        if old == _CPU_FREQ_PICO2:
+            return
+        machine.freq(_CPU_FREQ_PICO2)
+        print(f"[CLK] {old // 1_000_000} -> {machine.freq() // 1_000_000} MHz (boot.py did not raise it)")
+    except Exception as e:
+        print(f"[CLK] raising to 250 MHz failed: {e}")
 
 
 def _boost_clock_and_start_usb():
@@ -1080,6 +1169,30 @@ def _load_bios(cfg, has_sd):
     return True
 
 
+def _dump_from_bridge():
+    # Boot-time progress screen for cart=bridge; returns the saved path.
+    import msx_cartlink
+    from msx_menu import MenuCanvas, C_WHITE, C_GRAY, C_YELLOW
+    c = MenuCanvas(msx)
+    lines = []
+
+    def status(msg):
+        lines.append(msg[:31])
+        del lines[:-8]
+        c.clear()
+        c.text("Real cartridge (cart_bridge)", 4, 20, C_YELLOW)
+        for i, ln in enumerate(lines):
+            c.text(ln, 4, 40 + i * 12, C_WHITE if i == len(lines) - 1 else C_GRAY)
+        c.flush()
+
+    try:
+        scratch = msx.get_scratch_view()
+    except Exception:
+        scratch = None
+    path, kind, size = msx_cartlink.dump_to_sd(scratch=scratch, status=status)
+    return path
+
+
 def _load_cart_or_disk(cfg, has_sd):
     # 7 — Load cartridge, OR (mode=disk) a Disk ROM into the same slot —
     # mutually exclusive, see msx_fdd.py / the msx.ini comment above.
@@ -1147,6 +1260,24 @@ def _load_cart_or_disk(cfg, has_sd):
             print(f"Disk image: {_disk_path}")
         else:
             print("No disk image — MSX-DOS will report drive A: not ready")
+
+    elif 'cart' in cfg and cfg['cart'].strip().lower() == 'bridge':
+        # Plan 2: dump the real cartridge through cart_bridge, then boot
+        # the saved image like any other file (see mp/msx_cartlink.py).
+        if has_sd:
+            ok = False
+            try:
+                path = _dump_from_bridge()
+                ok = load_cart_smart(msx, 0, path)
+                if ok:
+                    _cart_path = path
+            except Exception as e:
+                print(f"Cart (bridge) error: {e}")
+                _show_error("cart_bridge failed", str(e))
+                time.sleep_ms(3000)
+            print(f"Cart (bridge): {'OK' if ok else 'FAILED'}")
+        else:
+            print("WARNING: cart=bridge needs an SD card")
 
     elif 'cart' in cfg:
         # Explicit path from msx.ini
@@ -1410,7 +1541,7 @@ def _main_loop():
             fmw = (fm[0] - _fm_prev[0]) * 100 // (300 * FRAME_BUDGET_US)
             fmr = (fm[1] - _fm_prev[1]) * 100 // (300 * FRAME_BUDGET_US)
             _fm_prev = fm
-            print(f"FPS: {fps:.1f}  ring: {ring}  bank: +{bs - _fs_prev[0]}  fetch: +{fe - _fs_prev[1]}  clip: +{cl - _fs_prev[2]}  busy: {busy}%  fmwait: {fmw}%  fmcalc: {fmr}%  fmovf: {fm[2]}")
+            print(f"FPS: {fps:.1f}  ring: {ring}  bank: +{bs - _fs_prev[0]}  fetch: +{fe - _fs_prev[1]}  clip: +{cl - _fs_prev[2]}  busy: {busy}%  fmwait: {fmw}%  fmcalc: {fmr}%  fmovf: {fm[2]}  mem: {gc.mem_free()}")
             _fs_prev = (bs, fe, cl)
             _busy_us = 0
             # 2026-10-05 DIAGNOSTIC (re-added): (heartbeat, late_scanline_ctr)

@@ -44,7 +44,7 @@ def _draw(canvas, cursor, state, msg=""):
         f"LCD Panel: {state['lcd']}",
         f"Rotate: {'180' if state['rotate'] else '0'}",
         f"HDMI Baud: {state['hdmi_baud'] // 1_000_000}MHz",
-        f"Reinit {state['display'].upper()} now",
+        "Reinit Display now",
     ]
     y = 20
     for i, label in enumerate(rows):
@@ -125,9 +125,22 @@ def show(msx_module, usb_host_mod, config_path, display_state,
         elif key == HID_LEFT or key == HID_RIGHT:
             sign = -1 if key == HID_LEFT else 1
             if cursor == 0:
-                idx = _DISPLAY_MODES.index(state['display'])
+                old_display = state['display']
+                idx = _DISPLAY_MODES.index(old_display)
                 idx = (idx + sign) % len(_DISPLAY_MODES)
                 state['display'] = _DISPLAY_MODES[idx]
+                # Blank the side being switched AWAY from, otherwise it
+                # keeps showing this menu's last frame (2026-11-29).
+                # LCD: one black frame while it's still the active side,
+                # then backlight off. HDMI: clear_hdmi() (a no-op if HDMI
+                # was never initialized; applies its own SPI settings).
+                msx_module.wait_display()
+                if old_display == 'lcd':
+                    canvas.clear(C_BLACK)
+                    canvas.flush()
+                    msx_module.set_backlight(False)
+                elif state.get('hdmi_scale'):
+                    msx_module.clear_hdmi()
                 set_display_state(state['display'])
                 if state['display'] == 'hdmi':
                     if init_hdmi_output:
@@ -163,12 +176,29 @@ def show(msx_module, usb_host_mod, config_path, display_state,
         elif key == HID_ENTER:
             if cursor == _ROW_REINIT:
                 _wait_key_release(usb_host_mod)
+                # Reinit BOTH sides, not just the active one: the typical
+                # use is "HDMI picture broke -> GUI+P to the LCD -> reset
+                # HDMI from the LCD screen" (2026-11-29). The inactive side
+                # goes first so the active side's init runs last and leaves
+                # the shared SPI1 bus configured for the screen this menu
+                # is drawing on. HDMI is skipped on boards with no HDMI
+                # bridge (hdmi_scale None — see board_config.py).
+                has_hdmi = bool(state.get('hdmi_scale'))
+                msx_module.wait_display()
                 if state['display'] == 'hdmi':
-                    if init_hdmi_output:
+                    if init_lcd_output:
+                        init_lcd_output()
+                    if has_hdmi and init_hdmi_output:
                         init_hdmi_output()
-                elif init_lcd_output:
-                    init_lcd_output()
-                msg = f"{state['display'].upper()} reinitialized"
+                else:
+                    if has_hdmi and init_hdmi_output:
+                        init_hdmi_output()
+                    if init_lcd_output:
+                        init_lcd_output()
+                # init_lcd_output() turns the backlight on; keep it off
+                # while HDMI is the active side, as GUI+P does.
+                msx_module.set_backlight(state['display'] != 'hdmi')
+                msg = "LCD+HDMI reinitialized" if has_hdmi else "LCD reinitialized"
                 # Deliberately does NOT return — stays on this screen so
                 # the user can see whether the picture actually came back
                 # before backing out with ESC.

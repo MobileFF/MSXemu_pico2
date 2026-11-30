@@ -44,6 +44,90 @@ if(MICROPY_BOARD STREQUAL "WAVESHARE_RP2350_PIZERO")
     # instead, which reaches every compilation unit including that pass.
 endif()
 
+# ============================================================
+# 0b) Bluetooth keyboards (Pico 2 W only, bldfrm_msx.sh's "pico2w"
+#     target) — ported 2026-11-29 from the sibling PB-1000 emulator
+#     (its src/micropython.cmake, mp/bt_keyboard.py, src/modbt_sm.c,
+#     src/modbt_classic.c).
+#
+# The RPI_PICO2_W board definition turns on MICROPY_PY_BLUETOOTH /
+# MICROPY_BLUETOOTH_BTSTACK / MICROPY_PY_BLUETOOTH_CYW43 by default.
+# MSX_ENABLE_BT keeps them (default ON for RPI_PICO2_W) and also turns on
+# MicroPython's BLE pairing/bonding, which the rp2 port only enables for
+# NimBLE. That define goes into MICROPY_DEF_BOARD (applied to the
+# firmware target later in ports/rp2/CMakeLists.txt) rather than
+# add_compile_definitions(), so the QSTR pre-pass sees it too.
+#
+# MSX_ENABLE_BT_CLASSIC also supports Bluetooth Classic (BR/EDR) HID
+# keyboards (src/modbt_classic.c): ENABLE_CLASSIC through
+# MICROPY_DEF_BOARD reaches every BTstack source; the Classic HID-host
+# sources are added to msx_lib further below. PB-1000 measured about
+# 24 KB of flash and 4 KB of GC heap for it on top of BLE.
+#
+# Builds for other boards are unchanged: modbt_sm.c / modbt_classic.c are
+# compiled everywhere but are stubs without BTstack.
+# ============================================================
+if(MICROPY_BOARD STREQUAL "RPI_PICO2_W")
+    set(_msx_bt_default ON)
+else()
+    set(_msx_bt_default OFF)
+endif()
+option(MSX_ENABLE_BT "Bluetooth (BTstack) keyboards on Pico 2 W" ${_msx_bt_default})
+option(MSX_ENABLE_BT_CLASSIC "Bluetooth Classic HID keyboards (needs MSX_ENABLE_BT)" ${_msx_bt_default})
+set(MSX_BT_CLASSIC OFF)
+if(NOT MSX_ENABLE_BT)
+    set(MICROPY_PY_BLUETOOTH OFF)
+    set(MICROPY_BLUETOOTH_BTSTACK OFF)
+    set(MICROPY_PY_BLUETOOTH_CYW43 OFF)
+elseif(MICROPY_PY_BLUETOOTH AND MICROPY_BLUETOOTH_BTSTACK)
+    list(APPEND MICROPY_DEF_BOARD MICROPY_PY_BLUETOOTH_ENABLE_PAIRING_BONDING=1)
+    if(MSX_ENABLE_BT_CLASSIC)
+        set(MSX_BT_CLASSIC ON)
+        list(APPEND MICROPY_DEF_BOARD ENABLE_CLASSIC MAX_NR_HID_HOST_CONNECTIONS=1)
+    endif()
+endif()
+
+# RAM budget on RPI_PICO2_W (first real link attempt, 2026-11-29): the
+# board adds ~45 KB of .bss over the plain pico2 build — lwIP ~27 KB
+# (memp.c 18.7 KB, mem.c 8 KB), BTstack ~14 KB, CYW43 driver ~3 KB — and
+# the link failed with "GcHeap is too small". Two fixes, both only for
+# this board:
+#
+# 1) lwIP (WiFi's TCP/IP stack) can't be left out — network_cyw43.c, which
+#    also brings up the CYW43 driver Bluetooth needs, includes lwIP
+#    headers — but this emulator never uses WiFi, so its buffers are cut
+#    to lwIP's minimum. Defining MEM_SIZE skips the whole TCP-tuning
+#    block in extmod/lwip-include/lwipopts_common.h (lwIP's own defaults
+#    apply instead: TCP_MSS 536, TCP_WND 2144); PBUF_POOL_SIZE 4 still
+#    covers that window, so lwIP's compile-time sanity checks pass. WiFi
+#    would still start, just slowly. Through MICROPY_DEF_BOARD so it
+#    reaches the lwIP sources (part of the firmware target).
+#
+# 2) MicroPython's linker script asserts a GC heap of more than 64 KB, a
+#    generic floor rather than this project's real need: the measured
+#    steady-state use is ~12 KB (doc/memory_usage.md §9.7: 67,936 bytes
+#    still free after cart load, out of ~80 KB, since the modules were
+#    frozen). A copy of the port's linker script with the floor lowered
+#    to 40 KB is used for this board only; the checkout's own file is
+#    left untouched.
+if(MICROPY_BOARD STREQUAL "RPI_PICO2_W")
+    list(APPEND MICROPY_DEF_BOARD
+        MEM_SIZE=1024
+        PBUF_POOL_SIZE=4
+        MEMP_NUM_TCP_PCB=1
+        MEMP_NUM_TCP_PCB_LISTEN=1
+        MEMP_NUM_TCP_SEG=8
+    )
+    file(READ ${MICROPY_PORT_DIR}/memmap_mp_rp2350.ld _msx_ld)
+    string(REPLACE "> 64*1024, \"GcHeap is too small\"" "> 40*1024, \"GcHeap is too small\""
+           _msx_ld_new "${_msx_ld}")
+    if(_msx_ld_new STREQUAL _msx_ld)
+        message(FATAL_ERROR "micropython_msx.cmake: GcHeap floor not found in memmap_mp_rp2350.ld")
+    endif()
+    file(WRITE ${CMAKE_BINARY_DIR}/memmap_mp_rp2350_msx.ld "${_msx_ld_new}")
+    set(MICROPY_BOARD_LINKER_SCRIPT ${CMAKE_BINARY_DIR}/memmap_mp_rp2350_msx.ld)
+endif()
+
 # 2026-10-11: Pico 2's optional PIO-USB build variant (bldfrm_msx.sh's
 # "pico2_piousb" target) — same MICROPY_BOARD ("RPI_PICO2") as the
 # default native-USB-host pico2 build, so it can't be distinguished via
@@ -181,7 +265,24 @@ target_sources(msx_lib INTERFACE
     # comment in modmsx_ui.c. Board/variant-agnostic, same as
     # modsdcard_c.c above.
     ${CMAKE_CURRENT_LIST_DIR}/../modmsx_ui.c
+
+    # Bluetooth keyboard helpers (2026-11-29, see section 0b above).
+    # Stubs unless built with BTstack (Pico 2 W "pico2w" target).
+    ${CMAKE_CURRENT_LIST_DIR}/../modbt_sm.c
+    ${CMAKE_CURRENT_LIST_DIR}/../modbt_classic.c
 )
+
+# BTstack Classic sources for the HID host (src/modbt_classic.c). Not in
+# MicroPython's extmod/btstack/btstack.cmake, which is BLE only.
+if(MSX_BT_CLASSIC)
+    set(_msx_btstack ${MICROPY_DIR}/lib/btstack/src)
+    target_sources(msx_lib INTERFACE
+        ${_msx_btstack}/classic/hid_host.c
+        ${_msx_btstack}/classic/sdp_client.c
+        ${_msx_btstack}/classic/sdp_util.c
+        ${_msx_btstack}/btstack_hid.c
+    )
+endif()
 
 target_include_directories(msx_lib INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}

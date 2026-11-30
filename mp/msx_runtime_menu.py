@@ -27,7 +27,7 @@ from msx_menu import (MenuCanvas, C_BLACK, C_YELLOW, C_GREEN, C_WHITE,
                       save_config, save_base_for_cart, rotate_and_save_state,
                       log_mem)
 
-_RUNTIME_ITEMS = ["Swap Cartridge", "Switch to Disk Mode", "Save State",
+_RUNTIME_ITEMS = ["Swap Cartridge", "Switch to Disk Mode", "Read Real Cartridge", "Save State",
                   "Load State", "Audio Settings", "Display Settings",
                   "Reset MSX", "Resume"]
 
@@ -221,6 +221,15 @@ def show(msx_module, usb_host_mod, rom_dir, exclude_names,
     if fdd_mode:
         items[0] = "Swap Disk"
         items[1] = "Switch to Cart Mode"
+        # slot 0 holds the Disk ROM in disk mode — a real cart can't go there
+        items.remove("Read Real Cartridge")
+    # 2026-11-29: Bluetooth keyboards — only on firmware that has the
+    # bluetooth module at all (Pico 2 W, bldfrm_msx.sh's "pico2w").
+    try:
+        import bluetooth  # noqa: F401 — C module, no compile cost
+        items.insert(items.index("Reset MSX"), "Bluetooth")
+    except ImportError:
+        pass
 
     canvas = MenuCanvas(msx_module)
     cursor = 0
@@ -241,10 +250,10 @@ def show(msx_module, usb_host_mod, rom_dir, exclude_names,
 
         redraw = True
         if key == HID_UP:
-            cursor = (cursor - 1) % len(_RUNTIME_ITEMS)
+            cursor = (cursor - 1) % len(items)
             msg = ""
         elif key == HID_DOWN:
-            cursor = (cursor + 1) % len(_RUNTIME_ITEMS)
+            cursor = (cursor + 1) % len(items)
             msg = ""
         elif key == HID_ESC:
             _wait_key_release(usb_host_mod)
@@ -300,6 +309,16 @@ def show(msx_module, usb_host_mod, rom_dir, exclude_names,
                 selected, err = msx_mode_switch.swap_cartridge(
                     msx_module, canvas, cursor, items, rom_dir, cart_path,
                     usb_host_mod, exclude_names)
+                if selected:
+                    cart_path = selected  # own save-state file from here on
+                    msg = f"Loaded {selected.rsplit('/',1)[-1]}"
+                else:
+                    msg = err
+
+            elif label == "Read Real Cartridge":
+                import msx_mode_switch  # lazy — see its own docstring
+                selected, err = msx_mode_switch.read_real_cartridge(
+                    msx_module, canvas, cursor, items)
                 if selected:
                     cart_path = selected  # own save-state file from here on
                     msg = f"Loaded {selected.rsplit('/',1)[-1]}"
@@ -392,6 +411,15 @@ def show(msx_module, usb_host_mod, rom_dir, exclude_names,
                     msx_module, usb_host_mod, config_path, display_state,
                     init_hdmi_output=init_hdmi_output,
                     init_lcd_output=init_lcd_output)
+                msg = ""
+
+            elif label == "Bluetooth":
+                if 'msx_bt_menu' not in sys.modules:
+                    import gc
+                    gc.collect()
+                import msx_bt_menu  # lazy — see its own header comment
+                log_mem("after msx_bt_menu import")
+                msx_bt_menu.show(msx_module, usb_host_mod)
                 msg = ""
 
             elif label == "Reset MSX":

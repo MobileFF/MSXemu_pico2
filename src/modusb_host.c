@@ -69,6 +69,23 @@ static mp_obj_t mod_usb_host_get_hid_report(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_usb_host_get_hid_report_obj,
                                   mod_usb_host_get_hid_report);
 
+// Python API: usb_host.inject_report(buf)
+// buf: 8-byte boot keyboard report from a second keyboard (Bluetooth —
+// mp/bt_keyboard.py, 2026-11-29). get_hid_report() returns it merged with
+// the USB keyboard's, so the game and every menu see both. Pass bytes(8)
+// to release every key held by this source.
+static mp_obj_t mod_usb_host_inject_report(mp_obj_t buf_obj) {
+  mp_buffer_info_t bi;
+  mp_get_buffer_raise(buf_obj, &bi, MP_BUFFER_READ);
+  if (bi.len < 8) {
+    mp_raise_ValueError(MP_ERROR_TEXT("report must be 8 bytes"));
+  }
+  usb_host_core_inject_report((const uint8_t *)bi.buf);
+  return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_usb_host_inject_report_obj,
+                                  mod_usb_host_inject_report);
+
 #if defined(MSX_BOARD_PIZERO) || defined(MSX_USE_PIO_USB_HOST)
 // Python API: usb_host.debug() -> (tick_count, connected, suspended, ints)
 // Real-hardware bring-up diagnostic, originally Phase 4 (pizero's
@@ -118,6 +135,8 @@ static const mp_rom_map_elem_t usb_host_module_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_get_hid_report),
      MP_ROM_PTR(&mod_usb_host_get_hid_report_obj)},
     {MP_ROM_QSTR(MP_QSTR_is_pio_usb), MP_ROM_PTR(&mod_usb_host_is_pio_usb_obj)},
+    {MP_ROM_QSTR(MP_QSTR_inject_report),
+     MP_ROM_PTR(&mod_usb_host_inject_report_obj)},
 #if defined(MSX_BOARD_PIZERO) || defined(MSX_USE_PIO_USB_HOST)
     {MP_ROM_QSTR(MP_QSTR_debug), MP_ROM_PTR(&mod_usb_host_debug_obj)},
 #endif

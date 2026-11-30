@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <malloc.h>
 
 /* Pico SDK headers — only used when display support is compiled in */
 #ifdef __arm__
@@ -481,6 +482,23 @@ static uint8_t fmpac_read(msx_state_t *msx, uint8_t slot_idx, uint16_t addr) {
     return p ? *p : 0xFF;
 }
 
+/* malloc() for the large cart blocks (8-32KB) on the small fixed C heap.
+ * newlib's malloc (dlmalloc) grows the heap by asking sbrk() for the WHOLE
+ * request (page-rounded) even when free space already sits at the top of
+ * the heap, so a top chunk left by earlier alloc/free churn makes a 32KB
+ * request overrun the 64KB limit although enough space is free in total
+ * (real hardware 2026-11-20: every plain 32KB cart failed with "cart_alloc
+ * failed" while 24KB still succeeded). On failure, hand the top chunk back
+ * with malloc_trim(0) and retry: the next extension then starts lower. */
+static void *cheap_malloc(size_t n) {
+    void *p = malloc(n);
+    if (!p) {
+        malloc_trim(0);
+        p = malloc(n);
+    }
+    return p;
+}
+
 /* Called whenever a slot's cart_type has just been set: a full FM-PAC
  * image gets its SRAM (blank = 0xFF, as openMSX's); once no slot holds
  * one it is released. The 16KB FM-BIOS-only copy (msx.ini fm_rom=)
@@ -491,7 +509,7 @@ static void fmpac_prepare(msx_state_t *msx, uint8_t slot) {
     for (uint8_t s = 0; s < 2; s++)
         if (msx->cart_type[s] == MSX_MAPPER_FMPAC && msx->cart_size[s] > 0x4000u) need = true;
     if (need && !msx->fmpac_sram) {
-        msx->fmpac_sram = (uint8_t *)malloc(0x2000);
+        msx->fmpac_sram = (uint8_t *)cheap_malloc(0x2000);
         if (msx->fmpac_sram) memset(msx->fmpac_sram, 0xFF, 0x2000);
     } else if (!need && msx->fmpac_sram) {
         free(msx->fmpac_sram);
@@ -1385,7 +1403,7 @@ bool msx_load_cart(msx_state_t *msx, uint8_t slot, const uint8_t *data,
     free(msx->cart_cache[slot]);
     msx->cart_cache[slot] = NULL;
 
-    msx->cart[slot] = (uint8_t *)malloc(size);
+    msx->cart[slot] = (uint8_t *)cheap_malloc(size);
     if (!msx->cart[slot]) return false;
 
     memcpy(msx->cart[slot], data, size);
@@ -1446,7 +1464,7 @@ uint8_t *msx_cart_alloc(msx_state_t *msx, uint8_t slot, uint32_t size) {
          * comment). Bigger requests (rare/unused in practice) just get
          * exactly what they ask for, no reuse benefit either way. */
         uint32_t new_cap = (size <= MSX_CART_INRAM_MAX) ? MSX_CART_INRAM_MAX : size;
-        uint8_t *fresh = (uint8_t *)malloc(new_cap);
+        uint8_t *fresh = (uint8_t *)cheap_malloc(new_cap);
         if (!fresh) return NULL;
         free(msx->cart[slot]);
         msx->cart[slot] = fresh;
@@ -1461,7 +1479,7 @@ uint8_t *msx_cart_alloc_exact(msx_state_t *msx, uint8_t slot, uint32_t size) {
     msx_eject_cart(msx, slot);
     free(msx->cart_cache[slot]);
     msx->cart_cache[slot] = NULL;
-    msx->cart[slot] = (uint8_t *)malloc(size);
+    msx->cart[slot] = (uint8_t *)cheap_malloc(size);
     if (!msx->cart[slot]) return NULL;
     msx->cart_alloc_cap[slot] = size;
     msx->cart_size[slot] = size;
@@ -1515,7 +1533,7 @@ bool msx_load_cart_paged(msx_state_t *msx, uint8_t slot, uint32_t total_size,
     msx_eject_cart(msx, slot);
 
     if (!msx->cart_cache[slot]) {
-        msx->cart_cache[slot] = (uint8_t *)malloc((4u + MSX_CART_VICTIM_SLOTS) * MSX_CART_PAGE_SIZE);
+        msx->cart_cache[slot] = (uint8_t *)cheap_malloc((4u + MSX_CART_VICTIM_SLOTS) * MSX_CART_PAGE_SIZE);
         if (!msx->cart_cache[slot]) return false;
     }
 

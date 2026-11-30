@@ -6,6 +6,7 @@
 
 ### 追加
 
+- **ハードウェアガイドに「7. HDMI ミラー出力」を追加**(`doc/hardware_guide.md`): 受信側への配線(SCK/MOSI/CS/GND)に加え、受信側のハードウェアリセット線(GP13 → 受信側 RUN)と、受信側の PICO-HDMI-PLUS の SW4(1秒長押しで受信側を再起動)を記載した。
 - **Z80 CALL/RSTフックによる拡張機構**: `/sd/msx/ext/`またはオンボードフラッシュの`/ext/`にモジュールを置くだけで起動時に自動読み込みされる(`mp/msx_ext.py`)。`main.py`の編集は不要。姉妹エミュレータPB-1000と同じ設計。
 - フック機構を補うデバッグ用API: `msx.debug_set_cpu()`(`msx.debug_cpu()`の書き戻し版。`msx.debug_cpu()`自体も`bc`/`de`/`hl`/`ix`/`iy`を返すようになった)、`msx.debug_poke()`、`msx.debug_get_slot()`/`msx.debug_set_slot()`。詳細は`doc/extension_api.md`/`doc/extension_api_en.md`参照。
 - 実機検証済みの制約事項を記載: 割り込みベクタ(例: `0x0038`)をフックすると、フック機構が置き換え対象と一緒に本来のハンドラの`EI`命令もスキップしてしまうため、割り込みが恒久的に無効化される。
@@ -238,3 +239,33 @@
 ### 削除(2026-11-12)
 
 - **外部SCC基板への出力**(`scc_out=`、`msx.scc_out_init()`/`scc_out_deinit()`/`scc_out_mute()`、`src/msx/scc_out.c`): 内蔵SCCで問題なく演奏できており、外部基板の必要性が薄れたため削除した。内蔵SCCはそのまま。`msx.ini`に`scc_out=`が残っていても無視される。
+
+### 追加(2026-11-20、実機未確認)
+
+- **cart_bridge 案2: エミュレータから実カートリッジを直接起動**(`mp/msx_cartlink.py`、`doc/cart_bridge.md` 4b節): エミュレータが UART0(GP0 TX / GP1 RX、2Mbps)で cart_bridge と通信し、`tools/cart_dump.py` と同じ4KBごとのCRC32・ACK付きの手順で吸い出して`/sd/msx/cart/cart_<crc32>.rom`に保存し、通常の`load_cart_smart()`で起動する。`msx.ini`の`cart=bridge`(起動時。進み具合を画面に表示)か、ランタイムメニューに追加した **Read Real Cartridge**(Swap Cartridge と同じくリセットして起動。ディスクモードでは非表示)から使う。標準の`pico2`(PIO-USB)ビルドのみ対応(`pico2_nativeusb`はGP0/1をREPLに使うため)。受信処理はPC上の模擬cart_bridgeで、CRC不一致時の再送も含めて確認済み。
+
+### 修正(2026-11-20、実機確認済み)
+
+- **通常の(RAMに読み込む)カートリッジがすべて`cart_alloc(32768 bytes) failed`で読み込めなかった**(メガロムは読めていた): newlib の malloc(dlmalloc)は、ヒープ末尾に空きがあってもそれを差し引かず、要求サイズを丸ごと`sbrk()`で取りに行くため、空きの合計は足りていても32KBの確保が64KBのCヒープの上限を超えて失敗していた(24KBは成功)。`msx_core.c`のカートリッジ用の確保で、最初の`malloc()`が失敗したら`malloc_trim(0)`で末尾の空きを返してから1回だけやり直すようにした。`msx.test_malloc()`の横に残っていた「空きはあるのに確保できない」というメモの原因もこれだった。
+
+### 変更(2026-11-20)
+
+- **cart_bridge の実機確認**: カシオ「ゲームランド」(plain 32KB)をSLOT-Aから2回吸い出してCRC32が一致し、エミュレータで起動することを確認した(FXMA108構成)。立ち上げの過程で資料の誤りを見つけて直した: J2の電源ピンは1・3番が+5V、2・4番がGND。J5の1番(PA0)もGP22につなぐ必要がある(基板のU5のラッチが、リセット後にPA0・PA1がそろってLowになるまでスロット選択を止めているため)。SLOT-B(J7)はスロット2に固定されていて、今の配線では選べない。J3はスロット選択のジャンパではなく1列5ピンの端子。`doc/cart_bridge.md`に配線から吸い出しまでの手順を追加し、テスターで測るために読み出し状態のまま止める`HOLD`コマンド、595へ送り込む線の出力を遅く・弱くする設定、吸い出した`*.rom`を除外する`.gitignore`の設定を加えた。
+
+### 追加(2026-11-14)
+
+- **cart_bridge: 実ROMカートリッジの読み出し**(`cart_bridge/`、`tools/cart_dump.py`、`doc/cart_bridge.md`): 2台目のPico 2を[KZ80-MSXCTRG](https://github.com/kuninet/KZ80-MSXCTRG)のスロット基板につなぎ、手持ちのカートリッジをUSB経由でPCに`.rom`ファイルとして保存する。マッパー(plain/ASCII8/ASCII16/Konami/Konami SCC)とサイズは、バンクレジスタへの試し書きとミラーから自動判定する。転送は4KBごとのCRC32付きで、受信側がACKを返すまで次を送らない。同じファームウェアはUART1(GP20/21)でも同じ手順で応答し、エミュレータ本体から直接読み込む機能(案2)はこれを使う予定。基板側はロジックICを74HCTに差し替え、A8〜A15用に74HC595(3.3V動作、A0/A1の線で上位アドレスを送り込むのでピンは増えない)を1個追加する。74HCを外さずにFXMA108で制御線だけ5Vに変換する別案も記載。ホスト上の模擬カートリッジでは判定・サイズ・内容の一致を確認済み。
+
+### 変更(2026-11-29、2026-11-30に実機確認)
+
+- **Display Settingsの「Reinit <LCD/HDMI> now」を「Reinit Display now」に改名し、常にLCDとHDMIの両方を再初期化するようにした**: HDMIの映像がおかしくなったときに、GUI+PでLCDへ切り替えてからLCD画面上でHDMIをリセットできるようにするため。使っていない側を先に、使用中の側を最後に初期化するので、共有SPI1は表示中の画面向けの設定で終わる。HDMIブリッジのないボードではLCDだけを初期化する。GUI+ESCホットキーはこれまで通り使用中の側だけを再初期化する。
+- **Display SettingsのDisplay、またはGUI+PでLCD⇔HDMIを切り替えたとき、切り替え前の画面にメニューやゲーム画面が残ったままになっていたのを消すようにした**: LCDから切り替えるときは黒で塗りつぶしてからバックライトを消し、HDMIから切り替えるときは`clear_hdmi()`で受信側の画面を消す。
+- **250MHzへのクロックアップを、`boot.py`に加えてfrozenの`msx_app.run()`の最初でも行うようにした**(2026-11-30、pico2系のボードのみ。pizeroは対象外): 他のプロジェクトで使っていたPico 2 Wでは`boot.py`が書き換わらずに残り、クロックが150MHzのままFPSが40前後に落ちていた。すでに250MHzなら何もせず、上げたときはシリアルに`[CLK] 150 -> 250 MHz (boot.py did not raise it)`と出す。ネイティブUSB版で`usb_host.init()`が240MHzに下げる動作は変わらない。GP28(HDMIブリッジのCS)のプルアップは早い時点で必要なため`boot.py`に残した。
+
+### 追加(2026-11-29、2026-11-30に実機確認)
+
+- **Bluetoothキーボード対応(Pico 2 Wのみ)**(`mp/bt_keyboard.py`・`mp/msx_bt_menu.py`・`src/modbt_sm.c`・`src/modbt_classic.c`): 同じ作者のPB-1000エミュレータで動いている実装を移植した。BLEとBluetooth Classicのキーボードを、GUI+F7メニューの新しい項目 **Bluetooth** からペアリングできる(パスキー/PINは画面に表示)。最大4台をPico本体の`/bt_keyboards.json`に記憶し、次回からはキーを押せば自動で再接続する。`msx.ini`に`bluetooth=`(既定`on`)と`bt_pair_on_boot=`(既定`off`、起動時にROM選択の前でペアリング画面を開く)を追加。詳細は[doc/bluetooth_keyboard.md](doc/bluetooth_keyboard.md)。
+- **Pico 2 W用のビルドターゲット`pico2w`**(`bldfrm_msx.sh pico2w` → `firmware/firmware_msx_pico2w.uf2`): 配線は`pico2`と同じ(USBキーボードもPIO-USBで併用可)。Pico 2 Wのボード定義は静的RAMを約45KB多く使い、そのままではリンクに失敗した(`GcHeap is too small`)。このターゲットだけ、使わないWiFi用lwIPのバッファを最小にし、MicroPythonのリンカスクリプトのGCヒープ下限を64KBから40KBに下げたコピーを使う(チェックアウト側のファイルは変えない)。ビルド時のGCヒープは41,428バイト(`pico2`は65,892バイト)。実機(Pico 2 W)でBluetoothキーボードの入力とメガロムの読み込みを確認した。なお、他のプロジェクトで使っていたPico 2 Wでは`boot.py`もこのプロジェクトのものに置き換える必要がある(古いままだと250MHzへのクロックアップが行われず、FPSが40前後になる)。
+- **`usb_host.inject_report(buf)`**: 2台目のキーボード(Bluetooth)の8バイトのブートキーボードレポートを渡す。`usb_host.get_hid_report()`はUSBキーボードのレポートと合成して返すため、ゲーム・各メニュー・ホットキーはどれも変更なしでBluetoothキーボードを受け付ける。全ビルド共通(`pico2`でのRAM増加は48バイト)。
+- BTstackのライセンスについて[doc/bluetooth_keyboard.md](doc/bluetooth_keyboard.md)に記載: Pico 2 W版ファームウェアだけにリンクされ、Raspberry Pi社の製品向けの使用許諾の下で使う。
+- 診断用: シリアルのFPS表示の末尾に`mem:`(`gc.mem_free()`)を追加。ゲーム中のGCヒープの空きを見られる。回収前の値なので徐々に下がるのは正常で、`gc.collect()`後の値が下がり続ける場合だけがリークの疑い。Pico 2 W実機の値は[doc/memory_usage.md](doc/memory_usage.md) §10(FPS 59.8、`gc.collect()`後の空き約25KB)。

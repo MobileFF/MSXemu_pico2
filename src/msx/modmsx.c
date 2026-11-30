@@ -1019,7 +1019,10 @@ static MP_DEFINE_CONST_FUN_OBJ_0(msx_py_c_heap_info_obj, msx_py_c_heap_info);
  * in isolation, since c_heap_info()'s fordblks/arena/ceiling numbers
  * looked like they should permit a 49152-byte allocation (arena has
  * ~12.7KB of room left to grow via sbrk() before the ceiling) yet the
- * real load_cart_paged() call still failed. Remove once root-caused.
+ * real load_cart_paged() call still failed. Root cause (2026-11-20):
+ * dlmalloc's heap extension asks sbrk() for the whole request without
+ * counting the free top chunk — see cheap_malloc() in msx_core.c. This
+ * raw malloc() deliberately has no trim/retry, so it still shows that.
  * ----------------------------------------------------------------------- */
 static mp_obj_t msx_py_test_malloc(mp_obj_t n_obj) {
     size_t n = (size_t)mp_obj_get_int(n_obj);

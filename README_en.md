@@ -17,8 +17,10 @@ This project emulates an MSX1 computer, equipped with a Z80 CPU, TMS9918A VDP, a
 - **FM Sound (MSX-MUSIC)**: built-in YM2413 ([emu2413](https://github.com/digital-sound-antiques/emu2413)), rendered on core1 on Pico 2. Load the FM-BIOS with `fm_rom=` and MSX-MUSIC software plays FM music. FM-PAC cartridge images (the `_FMPAC` menu) are supported too.
 - **Storage**: Loads the BIOS/cartridge ROM from an SD card, and supports zero-copy save/load state (including RAM and VRAM).
 - **Runtime Menu**: GUI+F7 on a USB keyboard opens an on-screen menu for swapping cartridges, saving/loading state, resetting, adjusting volume/audio filter, and display settings (including switching between LCD/HDMI) — all without stopping gameplay.
+- **Bluetooth keyboards (Pico 2 W only)**: the Pico 2 W firmware (`bldfrm_msx.sh pico2w`) takes BLE and Bluetooth Classic keyboards alongside the USB keyboard (see [doc/bluetooth_keyboard_en.md](doc/bluetooth_keyboard_en.md)).
 - **Joystick Support**: Supports an Atari/MSX 9-pin joystick (JOY1) — directions and trigger A/B.
 - **Optional HDMI Output**: Video can also be output over HDMI using a second Pico 2 + PICO-HDMI-PLUS (see [hdmi_bridge/README.md](hdmi_bridge/README.md)).
+- **Reading real ROM cartridges (not yet tested on hardware)**: a second Pico 2 and a KZ80-MSXCTRG slot board save cartridges you own as `.rom` files (see [doc/cart_bridge_en.md](doc/cart_bridge_en.md)).
 
 ## Limitations
 
@@ -47,6 +49,8 @@ This project emulates an MSX1 computer, equipped with a Z80 CPU, TMS9918A VDP, a
 - [Extension API](doc/extension_api_en.md) - Reference for the `msx` C module's public API.
 - [Config & Runtime Menu Reference](doc/config_and_menu_guide_en.md) - Detailed reference for `msx.ini` config keys, the runtime menu, and hotkeys.
 - [Memory Map](doc/memory_map_en.md) - Save-state binary layout.
+- [Bluetooth keyboards](doc/bluetooth_keyboard_en.md) - Pairing, settings and internals of Bluetooth keyboards on the Pico 2 W firmware.
+- [cart_bridge](doc/cart_bridge_en.md) - Reading real ROM cartridges (KZ80-MSXCTRG + Pico 2): wiring, usage, and protocol.
 
 *(Japanese documentation is available in files without the `_en` suffix)*
 
@@ -58,6 +62,7 @@ MSX_emu_pico2/
 ├── mp/                       # MicroPython code (boot flow, menu, keymap)
 ├── doc/                      # Documentation & guides
 ├── hdmi_bridge/               # Optional HDMI output bridge (sender side) resources
+├── cart_bridge/               # Firmware for reading real ROM cartridges (second Pico 2)
 ├── sample/                    # Sample BASIC programs, etc.
 └── README_en.md                # This file
 ```
