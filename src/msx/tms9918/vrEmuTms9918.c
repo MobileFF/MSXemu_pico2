@@ -396,7 +396,10 @@ static void __time_critical_func(vrEmuTms9918OutputSprites)(VrEmuTms9918* tms991
 
   if (y == 0)
   {
-    tms9918->status = 0;
+    /* MSX_emu_pico2 2026-11-30: keep F — on the real chip it stays set
+     * until the status register is read; only the per-frame sprite
+     * state is restarted here. */
+    tms9918->status &= STATUS_INT;
   }
 
   uint8_t* spriteAttr = tms9918->vram + spriteAttrTableAddr;
@@ -673,6 +676,10 @@ VR_EMU_TMS9918_DLLEXPORT void __time_critical_func(vrEmuTms9918ScanLine)(VrEmuTm
   if (!vrEmuTms9918DisplayEnabled(tms9918) || y >= TMS9918_PIXELS_Y)
   {
     memset(pixels, tmsMainBgColor(tms9918), TMS9918_PIXELS_X);
+    /* MSX_emu_pico2 2026-11-30: the frame flag is set with the display
+     * blanked too (see below). */
+    if (y == TMS9918_PIXELS_Y - 1)
+      tms9918->status |= STATUS_INT;
     return;
   }
 
@@ -695,7 +702,14 @@ VR_EMU_TMS9918_DLLEXPORT void __time_critical_func(vrEmuTms9918ScanLine)(VrEmuTm
       break;
   }
 
-  if (y == TMS9918_PIXELS_Y - 1 && (tms9918->registers[1] & TMS_R1_INT_ENABLE))
+  /* MSX_emu_pico2 2026-11-30: the real TMS9918 sets the frame flag (F,
+   * status bit 7) at the end of every active display, whatever R#1's IE
+   * bit says; IE only decides whether /INT is driven (msx_core.c gates
+   * the Z80 interrupt on it separately). Upstream set F only with IE on
+   * and display enabled, so a game that disables interrupts and polls
+   * port 0x99 for F (Zenji does, with the screen blanked) waited forever
+   * on a black screen. */
+  if (y == TMS9918_PIXELS_Y - 1)
   {
     tms9918->status |= STATUS_INT;
   }

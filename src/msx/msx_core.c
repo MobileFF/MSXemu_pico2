@@ -325,6 +325,17 @@ static const uint8_t *cart_page_ptr(msx_state_t *msx, uint8_t slot_idx,
 
     switch (mtype) {
     case MSX_MAPPER_PLAIN: {
+        /* 2026-11-30: an 8KB or 16KB ROM is mirrored through the whole
+         * slot (0x0000-0xFFFF), as on a real cartridge whose ROM chip only
+         * decodes /SLTSL and the low address lines. Some games rely on it:
+         * Zenji's header sits at 0x4000 but its INIT is 0x06C7 and all its
+         * code runs from page 0 (CALSLT selects the cart in page 0 for
+         * that call). Without the mirror, page 0 read 0xFF and the game
+         * hung on the MSX logo. A 32KB image whose halves are identical
+         * (a 16KB ROM dumped twice) is cut to 16KB at load — see
+         * plain_mirror_fixup(). */
+        if (size == 0x2000u || size == 0x4000u)
+            return rom + (addr & (size - 1u));
         /* Linear mapping: slot starts at 0x4000 (page 1 of the slot).
          * ROM occupies 0x4000–0x4000+size-1.  Reads below or above → NULL. */
         if (addr < 0x4000) return NULL;
@@ -536,10 +547,15 @@ static void fmpac_prepare(msx_state_t *msx, uint8_t slot) {
 static void rmap_cart(msx_state_t *msx, uint8_t idx, uint8_t p,
                       const uint8_t **ptr, uint16_t *lim) {
     *ptr = NULL; *lim = 0;
-    if (p < 2 || p > 5 || msx->cart_size[idx] == 0) return;
+    if (msx->cart_size[idx] == 0) return;
+    uint8_t type = msx->cart_type[idx];
+    /* Only a mirrored PLAIN ROM (8/16KB, see cart_page_ptr()) shows up in
+     * pages 0 and 3 of the slot; everything else lives in 0x4000-0xBFFF
+     * (and cart_win[] below has just those four windows). */
+    if ((p < 2 || p > 5) &&
+        (msx->cart_paged[idx] || type != MSX_MAPPER_PLAIN)) return;
     uint16_t base = (uint16_t)(p * 0x2000u);
     uint16_t l = 0x2000;
-    uint8_t type = msx->cart_type[idx];
     if (type == MSX_MAPPER_FMPAC) {
         if (p > 3 || fmpac_sram_on(msx->cart_bank[idx])) return;
         if (p == 3) l = 0x1FF6;              /* 0x7FF6/0x7FF7: registers */
@@ -1389,6 +1405,19 @@ bool msx_mark_bios_loaded(msx_state_t *msx, uint32_t size) {
 /* -----------------------------------------------------------------------
  * msx_load_cart
  * ----------------------------------------------------------------------- */
+
+/* 2026-11-30: a 32KB PLAIN image whose two halves are identical is a 16KB
+ * ROM dumped (or distributed) twice; treat it as 16KB so cart_page_ptr()
+ * mirrors it through the whole slot, as on the real cartridge (Zenji's
+ * code runs from page 0). The allocation stays 32KB (cart_alloc_cap[]);
+ * only the visible size changes. */
+static void plain_mirror_fixup(msx_state_t *msx, uint8_t slot) {
+    if (msx->cart_type[slot] != MSX_MAPPER_PLAIN || msx->cart_paged[slot] ||
+        msx->cart_size[slot] != 0x8000u || !msx->cart[slot]) return;
+    if (memcmp(msx->cart[slot], msx->cart[slot] + 0x4000, 0x4000) == 0)
+        msx->cart_size[slot] = 0x4000u;
+}
+
 bool msx_load_cart(msx_state_t *msx, uint8_t slot, const uint8_t *data,
                    uint32_t size, uint8_t mapper) {
     if (!msx->initialized || slot > 1 || !data || size == 0) return false;
@@ -1413,6 +1442,7 @@ bool msx_load_cart(msx_state_t *msx, uint8_t slot, const uint8_t *data,
     msx->cart_type[slot] = (mapper == MSX_MAPPER_PLAIN && size > 0x8000)
                             ? detect_mapper(data, size)
                             : mapper;
+    plain_mirror_fixup(msx, slot);
 
     /* Initialize bank registers: page 0 maps to ROM page 0, etc. */
     cart_default_banks(msx, slot);
@@ -1493,6 +1523,7 @@ bool msx_cart_finalize(msx_state_t *msx, uint8_t slot, uint8_t mapper) {
     msx->cart_type[slot] = (mapper == MSX_MAPPER_PLAIN && size > 0x8000)
                             ? detect_mapper(msx->cart[slot], size)
                             : mapper;
+    plain_mirror_fixup(msx, slot);
 
     cart_default_banks(msx, slot);
     fmpac_prepare(msx, slot);
