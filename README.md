@@ -20,7 +20,7 @@ Z80 CPU・TMS9918A VDP・AY-3-8910 PSGを搭載した MSX1 をエミュレート
 - **Bluetoothキーボード(Pico 2 Wのみ)**: Pico 2 W用ファームウェア(`bldfrm_msx.sh pico2w`)では、BLE/Bluetooth ClassicのキーボードをUSBキーボードと併用できる([doc/bluetooth_keyboard.md](doc/bluetooth_keyboard.md)参照)。
 - **ジョイスティック対応**: ATARI/MSX 9ピンジョイスティック(JOY1)の方向キー・トリガーA/Bに対応。
 - **オプションのHDMI出力**: 2台目のPico 2 + PICO-HDMI-PLUSを使い、映像をHDMI経由でも出力可能([hdmi_bridge/README.md](hdmi_bridge/README.md)参照)。
-- **実ROMカートリッジの読み出し(実機未確認)**: 2台目のPico 2とKZ80-MSXCTRGスロット基板で、手持ちのカートリッジを`.rom`ファイルに保存できる([doc/cart_bridge.md](doc/cart_bridge.md)参照)。
+- **実ROMカートリッジの読み出し**: 2台目のPico 2とKZ80-MSXCTRGスロット基板で、手持ちのカートリッジを`.rom`ファイルに保存できる([doc/cart_bridge.md](doc/cart_bridge.md)参照)。
 
 ## 制限事項
 

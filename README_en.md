@@ -20,7 +20,7 @@ This project emulates an MSX1 computer, equipped with a Z80 CPU, TMS9918A VDP, a
 - **Bluetooth keyboards (Pico 2 W only)**: the Pico 2 W firmware (`bldfrm_msx.sh pico2w`) takes BLE and Bluetooth Classic keyboards alongside the USB keyboard (see [doc/bluetooth_keyboard_en.md](doc/bluetooth_keyboard_en.md)).
 - **Joystick Support**: Supports an Atari/MSX 9-pin joystick (JOY1) — directions and trigger A/B.
 - **Optional HDMI Output**: Video can also be output over HDMI using a second Pico 2 + PICO-HDMI-PLUS (see [hdmi_bridge/README.md](hdmi_bridge/README.md)).
-- **Reading real ROM cartridges (not yet tested on hardware)**: a second Pico 2 and a KZ80-MSXCTRG slot board save cartridges you own as `.rom` files (see [doc/cart_bridge_en.md](doc/cart_bridge_en.md)).
+- **Reading real ROM cartridges**: a second Pico 2 and a KZ80-MSXCTRG slot board save cartridges you own as `.rom` files (see [doc/cart_bridge_en.md](doc/cart_bridge_en.md)).
 
 ## Limitations
 

@@ -5,13 +5,13 @@
 Firmware and a PC tool for reading your own MSX ROM cartridges with a second Raspberry Pi Pico 2 wired to the [KZ80-MSXCTRG](https://github.com/kuninet/KZ80-MSXCTRG) cartridge slot board (by KUNI-NET, MIT license).
 
 - **Plan 1 (implemented)**: connect to a PC over USB and save a `.rom` file with `tools/cart_dump.py`. Copy it to the SD card and the emulator boots it as-is.
-- **Plan 2**: connect to the emulator over UART; it dumps the cartridge, saves it to SD, then boots it (§4b, **not yet tested on real hardware**). Uses the same bridge firmware.
+- **Plan 2**: connect to the emulator over UART; it dumps the cartridge, saves it to SD, then boots it (§4b, checked on real hardware 2026-11-30). Uses the same bridge firmware.
 
 > **Note**: Only dump cartridges you own, for backup. ROM images are copyrighted — do not redistribute them. This repository contains no ROM images.
 
 > **Status (2026-11-14)**: The firmware and PC tool have been checked on the host against simulated cartridges (plain 8/16/32/48KB, BASIC, ASCII8/ASCII16/Konami/Konami SCC at 128–512KB): detection, size and transferred data all match.
 >
-> **Real-hardware check (2026-11-20)**: with the §2.1b FXMA108 setup, Casio "Game Land" (plain 32KB) was dumped twice from SLOT-A with matching CRC32 and runs in the emulator. Mega ROM cartridges are not yet tested on real hardware.
+> **Real-hardware check (2026-11-20)**: with the §2.1b FXMA108 setup, Casio "Game Land" (plain 32KB) was dumped twice from SLOT-A with matching CRC32 and runs in the emulator. Plan 2 (reading straight from the emulator) and reading Mega ROM cartridges were also checked on real hardware on 2026-11-30.
 
 ## 1. Overview
 
@@ -217,7 +217,7 @@ Plain ROMs are checked per 16KB page for presence and mirroring, and the image s
 
 ## 4b. Usage (plan 2: boot straight from the emulator)
 
-> **Status (2026-11-20)**: the emulator-side receiver was checked on a PC against a simulated cart_bridge (including CRC-mismatch resends). **Not yet tested on real hardware.**
+> **Status**: the emulator-side receiver was checked on a PC against a simulated cart_bridge, including CRC-mismatch resends (2026-11-20), and works on real hardware (2026-11-30).
 
 The emulator sends `DUMP` to cart_bridge over UART, saves the image to `/sd/msx/cart/cart_<CRC32>.rom` on the SD card and boots it through the same path as any ROM on the card (the mapper is detected from the contents, as for SD files). Reading the same cartridge again keeps a single file.
 

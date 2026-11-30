@@ -240,7 +240,7 @@ All notable changes to this project are documented in this file. Japanese versio
 
 - **External SCC board output** (`scc_out=`, `msx.scc_out_init()`/`scc_out_deinit()`/`scc_out_mute()`, `src/msx/scc_out.c`): dropped because the built-in SCC already plays SCC music without problems, so an external board is no longer needed. The built-in SCC stays. An `scc_out=` line left in `msx.ini` is ignored.
 
-### Added (2026-11-20, not yet tested on real hardware)
+### Added (2026-11-20, checked on real hardware 2026-11-30)
 
 - **cart_bridge plan 2: boot a real cartridge from the emulator** (`mp/msx_cartlink.py`, `doc/cart_bridge_en.md` §4b): the emulator talks to cart_bridge over UART0 on GP0 (TX) / GP1 (RX) at 2Mbps, dumps the cartridge with the same chunked CRC32/ACK protocol as `tools/cart_dump.py`, saves it as `/sd/msx/cart/cart_<crc32>.rom` and boots it through the normal `load_cart_smart()` path. Triggered by `cart=bridge` in `msx.ini` (at boot, with an on-screen progress log) or the new runtime-menu item **Read Real Cartridge** (resets into the game like Swap Cartridge; hidden in disk mode). Default `pico2` (PIO-USB) build only — `pico2_nativeusb` uses GP0/1 for its REPL. The receiver was checked on a PC against a simulated bridge, including CRC-mismatch resends.
 
@@ -250,7 +250,7 @@ All notable changes to this project are documented in this file. Japanese versio
 
 ### Changed (2026-11-20)
 
-- **cart_bridge, confirmed on real hardware**: Casio "Game Land" (plain 32KB) dumped twice from SLOT-A with matching CRC32 and runs in the emulator (FXMA108 setup). Bring-up found and fixed several documentation errors: J2's power pins are 1/3 = +5V and 2/4 = GND; J5 pin 1 (PA0) must also be wired to GP22, because a latch on the board (U5) keeps slot selection disabled after reset until PA0 and PA1 are both Low; SLOT-B (J7) is hard-wired to slot 2 and cannot be selected with the current wiring; J3 is a 1×5 header, not a slot jumper. Added a step-by-step wiring and bring-up guide to `doc/cart_bridge_en.md`, a `HOLD` command that keeps a read cycle asserted for measuring with a meter, slower/weaker GPIO edges on the 595 shift lines, and `.gitignore` rules for dumped `*.rom` files.
+- **cart_bridge, confirmed on real hardware**: Casio "Game Land" (plain 32KB) dumped twice from SLOT-A with matching CRC32 and runs in the emulator (FXMA108 setup). Bring-up found and fixed several documentation errors: J2's power pins are 1/3 = +5V and 2/4 = GND; J5 pin 1 (PA0) must also be wired to GP22, because a latch on the board (U5) keeps slot selection disabled after reset until PA0 and PA1 are both Low; SLOT-B (J7) is hard-wired to slot 2 and cannot be selected with the current wiring; J3 is a 1×5 header, not a slot jumper. Added a step-by-step wiring and bring-up guide to `doc/cart_bridge_en.md`, a `HOLD` command that keeps a read cycle asserted for measuring with a meter, slower/weaker GPIO edges on the 595 shift lines, and `.gitignore` rules for dumped `*.rom` files. On 2026-11-30, reading Mega ROM cartridges and plan 2 (reading straight from the emulator) were also checked on real hardware.
 
 ### Added (2026-11-14)
 
