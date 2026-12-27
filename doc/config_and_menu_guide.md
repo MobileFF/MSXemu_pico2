@@ -86,6 +86,8 @@ hdmi_baud=8000000
 | `rotate` | `0` | `180` を指定すると画面を上下反転表示する（LCDのみ、HDMI出力には影響しない）。再起動が必要 |
 | `volume` | `256` | 起動時の音量（0-256）。実行時メニューの Audio Settings からも調整可能 |
 | `audio_filter` | `0` | 起動時のオーディオローパスフィルタ強度（0-8） |
+| `audio_pin` | `14` | （PiZeroのみ）PWM音声を出すGPIO番号。Pi Zero用HATのUART GROVEから出すなら `4`（または `5`）。使えるのはGP2〜17、24、25で、それ以外は警告を出して14に戻る。再起動が必要。配線は[hardware_guide.md](hardware_guide.md)の「4. 音声出力」参照 |
+| `usb_port` | （ファームウェアの既定） | （PiZeroのみ）USBキーボードを挿すコネクタ。`onboard`=本体のPIO-USBコネクタ、`hat`=40ピンヘッダ15/16番（GP22/23）、`both`=両方（実験的）。再起動が必要 |
 | `display` | `lcd` | `lcd` または `hdmi`。**排他**（同時出力不可） — 起動時は指定した側のハードウェアのみ初期化される。実行時メニューの Display Settings（またはGUI+Pホットキー）からライブ切替も可能 |
 | `hdmi_frame_skip` | `2` | HDMIブリッジ出力を何フレームごとに送るか（`display=hdmi`の時のみ意味を持つ）。`1`で毎フレーム送信 |
 | `hdmi_baud` | `8000000` | HDMIブリッジ出力のSPIボーレート（Hz）。実機検証済みなのは5MHz/8MHz — 10MHzは受信パレットが化けることが判明している。再起動が必要 |

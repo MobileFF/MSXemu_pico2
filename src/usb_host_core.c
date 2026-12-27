@@ -16,9 +16,11 @@
 #include "pio_usb_ll.h"
 #endif
 
-/* Raw 8-byte HID keyboard report, updated on every received report.
- * Exposed via usb_host_core_get_hid_report() for Python polling. */
-static uint8_t last_hid_report[8] = {0};
+/* Latest 8-byte keyboard report of each HID interface ("what is held now").
+ * One slot per interface, so two keyboards (or a keyboard with two keyboard
+ * interfaces) don't overwrite each other's keys. Merged by
+ * usb_host_core_get_hid_report(). */
+static uint8_t usb_hid_reports[CFG_TUH_HID][8];
 
 /* Background timer for tuh_task() */
 static struct repeating_timer usb_bg_timer;
@@ -112,21 +114,216 @@ void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr) {
 //               rhport, (unsigned)eventid, name, (int)in_isr);
 }
 
+/* Diagnostics for usb_host.dev_info()/hid_info()/hid_reports() (ported from
+ * the sibling PB-1000 project): what the attached device presented and the
+ * raw reports it sends, so a keyboard that mounts but produces no keys can
+ * be told apart from one that never mounts. See mp/test/usb_kbd_diag.py. */
+#define DIAG_REPORT_LOG 16
+
+typedef struct {
+  uint8_t used, dev_addr, itf_protocol, protocol_mode;
+  uint16_t desc_len;
+  uint32_t report_count;
+  uint8_t desc[USB_HOST_DIAG_DESC_MAX];
+} diag_hid_itf_t;
+
+typedef struct {
+  uint8_t instance, len;
+  uint8_t data[USB_HOST_DIAG_REPORT_BYTES];
+} diag_report_t;
+
+_Static_assert(USB_HOST_DIAG_HID_SLOTS == CFG_TUH_HID, "HID slot count");
+
+static uint32_t diag_mount_count, diag_umount_count;
+static uint16_t diag_vid, diag_pid;
+static diag_hid_itf_t diag_hid[CFG_TUH_HID];
+static diag_report_t diag_reports[DIAG_REPORT_LOG];
+static uint32_t diag_report_seq;
+
+void tuh_mount_cb(uint8_t dev_addr) {
+  diag_mount_count++;
+  tuh_vid_pid_get(dev_addr, &diag_vid, &diag_pid);
+}
+
+void tuh_umount_cb(uint8_t dev_addr) {
+  (void)dev_addr;
+  diag_umount_count++;
+}
+
+static void diag_log_report(uint8_t instance, uint8_t const *report, uint16_t len) {
+  if (instance < CFG_TUH_HID) diag_hid[instance].report_count++;
+  diag_report_t *r = &diag_reports[diag_report_seq % DIAG_REPORT_LOG];
+  r->instance = instance;
+  r->len = len > 255 ? 255 : (uint8_t)len;
+  memcpy(r->data, report, len < sizeof(r->data) ? len : sizeof(r->data));
+  diag_report_seq++;
+}
+
+void usb_host_core_diag_dev(uint32_t *mount, uint32_t *umount, uint16_t *vid, uint16_t *pid) {
+  *mount = diag_mount_count;
+  *umount = diag_umount_count;
+  *vid = diag_vid;
+  *pid = diag_pid;
+}
+
+bool usb_host_core_diag_hid(uint8_t idx, uint8_t *dev_addr, uint8_t *itf_protocol,
+                            uint8_t *protocol_mode, uint16_t *desc_len,
+                            uint32_t *report_count, uint8_t *desc, uint16_t *desc_copied) {
+  if (idx >= CFG_TUH_HID || !diag_hid[idx].used) return false;
+  diag_hid_itf_t *d = &diag_hid[idx];
+  *dev_addr = d->dev_addr;
+  *itf_protocol = d->itf_protocol;
+  *protocol_mode = d->protocol_mode;
+  *desc_len = d->desc_len;
+  *report_count = d->report_count;
+  *desc_copied = d->desc_len < USB_HOST_DIAG_DESC_MAX ? d->desc_len : USB_HOST_DIAG_DESC_MAX;
+  memcpy(desc, d->desc, *desc_copied);
+  return true;
+}
+
+bool usb_host_core_diag_report(uint32_t seq, uint8_t *instance, uint8_t *len, uint8_t *data) {
+  if (seq >= diag_report_seq || diag_report_seq - seq > DIAG_REPORT_LOG) return false;
+  diag_report_t *r = &diag_reports[seq % DIAG_REPORT_LOG];
+  *instance = r->instance;
+  *len = r->len;
+  memcpy(data, r->data, sizeof(r->data));
+  return true;
+}
+
+uint32_t usb_host_core_diag_report_seq(void) {
+  return diag_report_seq;
+}
+
+/* Keyboards without a boot keyboard interface (typically a wireless keyboard
+ * with a touchpad, whose receiver puts keyboard, mouse and media keys on one
+ * interface, told apart by a report ID): finds the keyboard report in a HID
+ * report descriptor. Only the boot report's own layout is accepted: 8
+ * modifier bits, 1 reserved byte, 6 or more key codes. Returns the report ID
+ * (0 = the reports carry no ID), or -1 if there is no such report. *keys is
+ * set to the number of key codes. */
+static int hid_find_keyboard_report(uint8_t const *d, uint16_t len, uint32_t *keys) {
+  uint32_t page = 0, size = 0, count = 0, usage = 0, usage_min = 0, bits = 0;
+  int id = 0, depth = 0;
+  bool in_keyboard = false, modifiers = false;
+  uint32_t i = 0;
+  while (i < len) {
+    uint8_t const item = d[i++];
+    uint8_t const n = (item & 3) == 3 ? 4 : (item & 3);
+    if (item == 0xFE || i + n > len) return -1; /* long item / cut short */
+    uint32_t v = 0;
+    for (uint8_t k = 0; k < n; k++) v |= (uint32_t)d[i + k] << (8 * k);
+    i += n;
+    switch (item & 0xFC) {
+      case 0x04: page = v; break;
+      case 0x74: size = v; break;
+      case 0x94: count = v; break;
+      case 0x84: id = (int)(v & 0xFF); bits = 0; modifiers = false; break;
+      case 0xA4: case 0xB4: return -1; /* Push/Pop: not supported */
+      case 0x08: usage = v; break;
+      case 0x18: usage_min = v; break;
+      case 0xA0: /* Collection */
+        if (depth++ == 0) in_keyboard = page == 0x01 && (usage == 0x06 || usage == 0x07);
+        usage = usage_min = 0;
+        break;
+      case 0xC0: /* End Collection */
+        if (--depth <= 0) { depth = 0; in_keyboard = false; }
+        usage = usage_min = 0;
+        break;
+      case 0x80: /* Input; v bit 0 = constant, bit 1 = variable (not array) */
+        if (in_keyboard && page == 0x07) {
+          if (bits == 0 && size == 1 && count == 8 && usage_min == 0xE0 && (v & 3) == 2) {
+            modifiers = true;
+          } else if (modifiers && bits == 16 && size == 8 && count >= 6 && (v & 3) == 0) {
+            *keys = count;
+            return id;
+          }
+        }
+        bits += size * count;
+        usage = usage_min = 0;
+        break;
+      case 0x90: case 0xB0: /* Output, Feature */
+        usage = usage_min = 0;
+        break;
+      default: break;
+    }
+  }
+  return -1;
+}
+
+/* hid_find_keyboard_report() result of each mounted interface; -1 for boot
+ * interfaces, which don't need it. */
+static int16_t hid_keyboard_id[CFG_TUH_HID];
+
+/* A report ID makes the keyboard report 9 bytes, which an endpoint with an
+ * 8-byte packet size sends as two packets; TinyUSB hands over each packet as
+ * a report of its own. The first one is kept here until the rest arrives. */
+static uint8_t hid_keyboard_part[CFG_TUH_HID][8];
+static uint8_t hid_keyboard_rest[CFG_TUH_HID];    /* size of the 2nd packet */
+static bool hid_keyboard_waiting[CFG_TUH_HID];    /* 1st received, 2nd not yet */
+
+/* The 8-byte boot-layout keyboard report inside a received report, or NULL if
+ * it isn't one (or its second packet is still to come). Call it exactly once
+ * per received report. */
+static uint8_t const *hid_keyboard_report(uint8_t dev_addr, uint8_t instance,
+                                          uint8_t const *report, uint16_t len) {
+  if (tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_KEYBOARD) {
+    return len >= 8 ? report : NULL;
+  }
+  if (instance >= CFG_TUH_HID || hid_keyboard_id[instance] < 0) return NULL;
+  if (hid_keyboard_id[instance] == 0) return len >= 8 ? report : NULL;
+
+  uint8_t *part = hid_keyboard_part[instance];
+  bool const waiting = hid_keyboard_waiting[instance];
+  hid_keyboard_waiting[instance] = false;
+  if (waiting && len == hid_keyboard_rest[instance]) {
+    part[7] = report[0]; /* the 6th key */
+    return part;
+  }
+  if (len < 8 || report[0] != hid_keyboard_id[instance]) return NULL;
+  if (len > 8) return report + 1;
+  memcpy(part, report + 1, 7);
+  hid_keyboard_waiting[instance] = true;
+  return NULL;
+}
+
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report, uint16_t desc_len) {
-  (void)desc_report; (void)desc_len;
-//  DEBUG_PRINTF("[USB Host] HID mount: dev=%u inst=%u\n", dev_addr, instance);
+  if (instance < CFG_TUH_HID) {
+    uint32_t keys = 6;
+    hid_keyboard_id[instance] =
+        desc_report && tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_NONE
+            ? hid_find_keyboard_report(desc_report, desc_len, &keys) : -1;
+    /* ID + modifiers + reserved + keys, less the 8 bytes of the 1st packet */
+    hid_keyboard_rest[instance] = keys < 13 ? (uint8_t)(keys - 5) : 8;
+    hid_keyboard_waiting[instance] = false;
+    diag_hid_itf_t *d = &diag_hid[instance];
+    d->used = 1;
+    d->dev_addr = dev_addr;
+    d->itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
+    d->protocol_mode = tuh_hid_get_protocol(dev_addr, instance);
+    /* desc_report is NULL if the descriptor didn't fit TinyUSB's buffer */
+    d->desc_len = desc_report ? desc_len : 0;
+    d->report_count = 0;
+    memcpy(d->desc, desc_report, d->desc_len < sizeof(d->desc) ? d->desc_len : sizeof(d->desc));
+  }
   tuh_hid_receive_report(dev_addr, instance);
 }
 
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
-//  DEBUG_PRINTF("[USB Host] HID unmount: dev=%u inst=%u\n", dev_addr, instance);
+  (void)dev_addr;
+  if (instance < CFG_TUH_HID) {
+    diag_hid[instance].used = 0;
+    /* Unplugged with a key down: no release report will ever come. */
+    memset(usb_hid_reports[instance], 0, 8);
+  }
 }
 
 void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *report, uint16_t len) {
-  if (tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_KEYBOARD &&
-      len >= 8) {
-    /* Store raw report for Python-level polling (usb_host.get_hid_report()) */
-    memcpy(last_hid_report, report, 8);
+  diag_log_report(instance, report, len);
+  /* kbd[2] == 1: ErrorRollOver (too many keys held) — keep the current
+   * state. */
+  uint8_t const *kbd = hid_keyboard_report(dev_addr, instance, report, len);
+  if (kbd && instance < CFG_TUH_HID && kbd[2] != 0x01) {
+    memcpy(usb_hid_reports[instance], kbd, 8);
   }
   tuh_hid_receive_report(dev_addr, instance);
 }
@@ -136,7 +333,7 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
  * directly) store their latest 8-byte boot report here. Both sources are
  * level-based (a report is "what is held now"), so
  * usb_host_core_get_hid_report() simply merges them: modifiers OR'ed,
- * key codes from the USB keyboard first, then the Bluetooth keyboard's
+ * key codes from the USB keyboard(s) first, then the Bluetooth keyboard's
  * that aren't already there, up to the report's 6 slots. Every reader
  * (msx_keymap.apply_hid_report(), the menus' key polling in
  * modmsx_ui.c, the GUI+key hotkeys in msx_app.py) therefore sees both
@@ -152,19 +349,11 @@ void usb_host_core_inject_report(const uint8_t *r) {
   memcpy(ext_hid_report, r, 8);
 }
 
-const uint8_t *usb_host_core_get_hid_report(void) {
-  uint8_t *m = merged_hid_report;
-  m[0] = last_hid_report[0] | ext_hid_report[0];
-  m[1] = 0;
-  int n = 0;
-  for (int i = 2; i < 8; i++) {
-    uint8_t k = last_hid_report[i];
-    if (k != 0) {
-      m[2 + n++] = k;
-    }
-  }
+/* Adds report r to m, which already holds n keys; returns the new count. */
+static int merge_hid_report(uint8_t *m, int n, const uint8_t *r) {
+  m[0] |= r[0];
   for (int i = 2; i < 8 && n < 6; i++) {
-    uint8_t k = ext_hid_report[i];
+    uint8_t k = r[i];
     if (k < 0x04) {
       continue;   /* 0 = none, 1-3 = error codes */
     }
@@ -179,9 +368,17 @@ const uint8_t *usb_host_core_get_hid_report(void) {
       m[2 + n++] = k;
     }
   }
-  while (n < 6) {
-    m[2 + n++] = 0;
+  return n;
+}
+
+const uint8_t *usb_host_core_get_hid_report(void) {
+  uint8_t *m = merged_hid_report;
+  int n = 0;
+  memset(m, 0, 8);
+  for (int i = 0; i < CFG_TUH_HID; i++) {
+    n = merge_hid_report(m, n, usb_hid_reports[i]);
   }
+  merge_hid_report(m, n, ext_hid_report);
   return m;
 }
 
@@ -258,6 +455,40 @@ static void __not_in_flash_func(pio_usb_sof_alarm_handler)(uint alarm_num) {
 }
 
 #ifdef MSX_BOARD_PIZERO
+/* PIO-USB D+ pin (D- is always +1). 28 = the board's own PIO-USB Type-C
+ * connector; "bldfrm_msx.sh pizero gp22" passes 22 for a USB-A connector
+ * wired to header pins 15/16 (GP22/GP23), e.g. on a Pi Zero HAT. */
+#ifndef MSX_PIO_USB_DP_PIN
+#define MSX_PIO_USB_DP_PIN 28
+#endif
+
+/* Boot-time port selection (usb_host.set_pins()): D+ pin of each PIO-USB
+ * root port, D- = D+ + 1. The build-time default is only the starting
+ * value. The second port (0 = unused) shares the first one's PIO block,
+ * state machines and DMA channel: pio_usb re-points them at each connected
+ * port in turn, every 1ms frame. */
+static uint8_t pio_usb_dp_pins[2] = {MSX_PIO_USB_DP_PIN, 0};
+static bool pio_usb_started = false;
+
+bool usb_host_core_set_pins(uint8_t dp, uint8_t dp2) {
+  if (pio_usb_started) return false;
+  pio_usb_dp_pins[0] = dp;
+  pio_usb_dp_pins[1] = dp2;
+  return true;
+}
+
+bool usb_host_core_port_info(uint8_t idx, uint8_t *dp, bool *connected,
+                             bool *suspended, bool *fullspeed) {
+  if (idx >= PIO_USB_ROOT_PORT_CNT) return false;
+  root_port_t *root = PIO_USB_ROOT_PORT(idx);
+  if (!root->initialized) return false;
+  *dp = root->pin_dp;
+  *connected = root->connected;
+  *suspended = root->suspended;
+  *fullspeed = root->is_fullspeed;
+  return true;
+}
+
 /* Waveshare RP2350-PiZero: the USB-host connector (GPIO28/29) is wired
  * as a PIO-USB port, not RP2350's native USB host controller — see
  * board_config.py's USB_HOST_DP_PIN comment and
@@ -304,7 +535,7 @@ static void usb_host_core_init_pizero(void) {
    * divisor to fix up here in the first place — just don't call it. */
 
   pio_usb_configuration_t pio_cfg = PIO_USB_DEFAULT_CONFIG;
-  pio_cfg.pin_dp = 28;     /* USB_HOST_DP_PIN, board_config.py; D- = +1 = GP29 */
+  pio_cfg.pin_dp = pio_usb_dp_pins[0];  /* D- = +1 */
   pio_cfg.pio_tx_num = 1;  /* pio1 — pio0 is fully committed to onboard DVI,
                             * see disp_dvi.c; this library needs a whole PIO
                             * block (3 of 4 state machines) to itself. */
@@ -353,6 +584,14 @@ static void usb_host_core_init_pizero(void) {
   if (!tuh_init(1)) {
     DEBUG_PRINTF("[USB Host] ERROR: tuh_init failed!\n");
     return;
+  }
+
+  pio_usb_started = true;
+  /* Second root port. No tuh_init() for it: TinyUSB takes the port number
+   * from each attach event (first port's rhport + 1). */
+  if (pio_usb_dp_pins[1] != 0 &&
+      pio_usb_host_add_port(pio_usb_dp_pins[1], PIO_USB_PINOUT_DPDM) != 0) {
+    DEBUG_PRINTF("[USB Host] ERROR: second PIO-USB port not added\n");
   }
 
   pio_usb_sof_alarm_num = hardware_alarm_claim_unused(true);
@@ -440,18 +679,50 @@ static void usb_host_core_init_pico2_piousb(void) {
  * counter/alarm-handler section (not reopened here — pio_usb_sof_tick_
  * count/PIO_USB_ROOT_PORT below are only declared/available inside that
  * same guard). */
-void usb_host_core_debug_pizero(uint32_t *tick_count, uint32_t *connected,
-                                 uint32_t *suspended, uint32_t *ints) {
-  *tick_count = pio_usb_sof_tick_count;
-  root_port_t *root = PIO_USB_ROOT_PORT(0);
-  *connected = root->connected;
-  *suspended = root->suspended;
-  *ints = root->ints;
+extern void hcd_diag_get_counts(uint32_t out[5]);
+extern void hcd_diag_get_setup_info(uint32_t out[4]);
+extern uint32_t hcd_diag_get_setup_log(uint8_t out[16][9]);
+extern uint32_t hcd_diag_get_ep0_log(uint32_t out[8]);
+
+/* The root port to report on: the first one with a device, else port 0. */
+static root_port_t *debug_root_port(void) {
+  for (int i = 0; i < PIO_USB_ROOT_PORT_CNT; i++) {
+    root_port_t *root = PIO_USB_ROOT_PORT(i);
+    if (root->initialized && root->connected) return root;
+  }
+  return PIO_USB_ROOT_PORT(0);
+}
+
+void usb_host_core_debug(uint32_t out[9]) {
+  root_port_t *root = debug_root_port();
+  out[0] = pio_usb_sof_tick_count;
+  out[1] = root->connected;
+  out[2] = root->suspended;
+  out[3] = root->ints;
+  hcd_diag_get_counts(&out[4]);
+}
+
+void usb_host_core_debug_setup(uint32_t out[5]) {
+  hcd_diag_get_setup_info(out);
+  out[4] = debug_root_port()->is_fullspeed;
+}
+
+uint32_t usb_host_core_debug_setup_log(uint8_t out[16][9]) {
+  return hcd_diag_get_setup_log(out);
+}
+
+uint32_t usb_host_core_debug_ep0_log(uint32_t out[8]) {
+  return hcd_diag_get_ep0_log(out);
 }
 #endif /* MSX_BOARD_PIZERO || MSX_USE_PIO_USB_HOST (opened near this
           section's start, around pio_usb_sof_tick_count's declaration) */
 
 void usb_host_core_init(void) {
+#if defined(MSX_BOARD_PIZERO) || defined(MSX_USE_PIO_USB_HOST)
+  /* The host keeps running across a soft reset. Starting it again would
+   * claim a second alarm and send every SOF twice. */
+  if (pio_usb_sof_alarm_num >= 0) return;
+#endif
 #ifdef MSX_BOARD_PIZERO
   usb_host_core_init_pizero();
   return;
@@ -511,15 +782,17 @@ void usb_host_core_stop_bg_timer(void) {
  * died after every Mega ROM copy to flash. */
 void usb_host_core_force_reconnect(void) {
 #if defined(MSX_BOARD_PIZERO) || defined(MSX_USE_PIO_USB_HOST)
-  root_port_t *root = PIO_USB_ROOT_PORT(0);
-  if (!root->initialized || !root->connected) return;
-  uint32_t s = save_and_disable_interrupts();
-  root->ints |= PIO_USB_INTS_DISCONNECT_BITS;
-  restore_interrupts(s);
-  sleep_ms(3);
-  s = save_and_disable_interrupts();
-  root->connected = false;
-  root->suspended = true;
-  restore_interrupts(s);
+  for (int i = 0; i < PIO_USB_ROOT_PORT_CNT; i++) {
+    root_port_t *root = PIO_USB_ROOT_PORT(i);
+    if (!root->initialized || !root->connected) continue;
+    uint32_t s = save_and_disable_interrupts();
+    root->ints |= PIO_USB_INTS_DISCONNECT_BITS;
+    restore_interrupts(s);
+    sleep_ms(3);
+    s = save_and_disable_interrupts();
+    root->connected = false;
+    root->suspended = true;
+    restore_interrupts(s);
+  }
 #endif
 }

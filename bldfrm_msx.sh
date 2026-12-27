@@ -28,6 +28,8 @@
 #   ./bldfrm_msx.sh pico2_nativeusb   # Pico 2, native USB host — see 2026-10-11
 #                                     # section below
 #   ./bldfrm_msx.sh pizero            # Waveshare RP2350-PiZero
+#   ./bldfrm_msx.sh pizero gp22       # same, USB keyboard on header GP22/GP23
+#                                     # instead of the onboard PIO-USB port
 #
 # 2026-10-17: PIO-USB wiring is now this project's default/primary pico2
 # keyboard setup (more reliable in practice than the native USB host
@@ -51,6 +53,7 @@
 #                     → firmware/firmware_msx_nativeusb.uf2
 #   pizero          : ~/projects/micropython.msx/ports/rp2/build-WAVESHARE_RP2350_PIZERO/firmware.uf2
 #                     → firmware/firmware_msx_pizero.uf2
+#                       (pizero gp22: firmware/firmware_msx_pizero_gp22.uf2)
 #
 # To flash: hold BOOTSEL, plug USB, copy the .uf2 to the RPI-RP2 drive.
 #
@@ -62,6 +65,12 @@
 set -e
 
 TARGET="${1:-pico2}"
+VARIANT="${2:-}"
+PIO_USB_DP_PIN=28   # pizero only
+if [ -n "${VARIANT}" ] && [ "${TARGET} ${VARIANT}" != "pizero gp22" ]; then
+    echo "ERROR: unknown variant '${VARIANT}' for target '${TARGET}' (only 'pizero gp22' exists)"
+    exit 1
+fi
 case "${TARGET}" in
     pico2)
         # 2026-10-17: PIO-USB (GP4/GP5) is now this project's default
@@ -113,6 +122,10 @@ case "${TARGET}" in
     pizero)
         MP_BOARD="WAVESHARE_RP2350_PIZERO"
         UF2_NAME="firmware_msx_pizero.uf2"
+        if [ "${VARIANT}" = "gp22" ]; then
+            PIO_USB_DP_PIN=22
+            UF2_NAME="firmware_msx_pizero_gp22.uf2"
+        fi
         ;;
     *)
         echo "ERROR: unknown target '${TARGET}' (expected: pico2, pico2w, pico2_nativeusb, pizero)"
@@ -177,7 +190,7 @@ fi
 # qstr pre-pass, same mechanism already proven for
 # MICROPY_HW_ENABLE_UART_REPL above.
 if [ "${TARGET}" = "pizero" ]; then
-    export CFLAGS_EXTRA="${CFLAGS_EXTRA:-} -DMSX_BOARD_PIZERO=1 -DPICO_PIO_USE_GPIO_BASE=1"
+    export CFLAGS_EXTRA="${CFLAGS_EXTRA:-} -DMSX_BOARD_PIZERO=1 -DPICO_PIO_USE_GPIO_BASE=1 -DMSX_PIO_USB_DP_PIN=${PIO_USB_DP_PIN}"
 fi
 
 # 2026-10-11: pico2's PIO-USB variant. MSX_USE_PIO_USB_HOST (the C-side
@@ -627,7 +640,15 @@ MICROPY_C_HEAP_SIZE_VAL=81920
 # revert to 0 in msx_core.h.
 if [ "${TARGET}" = "pico2" ] || [ "${TARGET}" = "pico2w" ]; then
     MICROPY_C_HEAP_SIZE_VAL=65536
+elif [ "${TARGET}" = "pico2_nativeusb" ]; then
+    # 1KB below the default: at 81920 the GC heap misses the linker's 64KB
+    # floor ("GcHeap is too small") by 44 bytes (2026-12-27).
+    MICROPY_C_HEAP_SIZE_VAL=80896
 fi
+# MicroPython's rp2 Makefile does not forward MICROPY_C_HEAP_SIZE to CMake, so
+# the make variable below alone leaves the C heap at 0 bytes: malloc() fails
+# and the pizero hangs in the DVI init. CMAKE_ARGS does reach CMake.
+export CMAKE_ARGS="${CMAKE_ARGS:-} -DMICROPY_C_HEAP_SIZE=${MICROPY_C_HEAP_SIZE_VAL}"
 make -C "${MP_RPI_PORT}" \
      BOARD="${MP_BOARD}" \
      ${BOARD_DIR_ARG} \
@@ -639,6 +660,14 @@ make -C "${MP_RPI_PORT}" \
 
 # ── Report ────────────────────────────────────────────────────────────────────
 UF2="${BUILD_DIR}/firmware.uf2"
+if [ -f "${UF2}" ]; then
+    C_HEAP_HEX=$(arm-none-eabi-nm "${BUILD_DIR}/firmware.elf" | awk '$3 == "__micropy_c_heap_size__" {print $1}')
+    if [ "$((16#${C_HEAP_HEX:-0}))" -ne "${MICROPY_C_HEAP_SIZE_VAL}" ]; then
+        echo "=== Build FAILED (${TARGET}): C heap is 0x${C_HEAP_HEX:-?}, expected ${MICROPY_C_HEAP_SIZE_VAL} bytes ==="
+        exit 1
+    fi
+    echo "C heap  : ${MICROPY_C_HEAP_SIZE_VAL} bytes"
+fi
 OUT_DIR="${SCRIPT_DIR}/firmware"
 echo ""
 if [ -f "${UF2}" ]; then

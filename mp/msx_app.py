@@ -55,6 +55,8 @@
 #   rotate=180
 #   volume=128
 #   audio_filter=2
+#   audio_pin=4
+#   usb_port=hat
 #   display=hdmi
 #   hdmi_frame_skip=2
 #   hdmi_baud=8000000
@@ -96,6 +98,10 @@
 #   # effect on HDMI output.
 #   # omit 'volume' to default to 256; lower (e.g. 128) reduces a passive
 #   # piezo buzzer's overdrive/crackle
+#   # audio_pin (pizero only): GPIO for the PWM audio, default 14; 4 or 5 =
+#   # the UART Grove connector of a Pi Zero HAT (see board_config.py)
+#   # usb_port (pizero only): USB keyboard connector — onboard (PIO-USB port),
+#   # hat (header pins 15/16) or both (experimental)
 #   # omit 'audio_filter' to default to 0 (no smoothing); 1-8 = progressively
 #   # heavier low-pass smoothing
 #   # omit 'display' (or set to 'lcd') to use the LCD panel only — the
@@ -354,11 +360,32 @@ def load_bios_file(path):
         return False
 
 
-def init_usb():
+def _select_usb_port(cfg):
+    # msx.ini usb_port=onboard|hat|both (pizero only): which connector(s)
+    # the USB keyboard is on. Not set: the firmware's build-time default.
+    name = cfg.get('usb_port', '').strip().lower()
+    if not name:
+        return
+    if not hasattr(usb_host, 'set_pins'):
+        print("usb_port in msx.ini ignored (PiZero firmware only)")
+        return
+    pins = USB_HOST_PORTS.get(name)
+    if pins is None:
+        print(f"Bad usb_port in msx.ini: {name} (onboard / hat / both)")
+        return
+    try:
+        usb_host.set_pins(*pins)
+        print(f"USB keyboard port: {name} (D+ = {pins})")
+    except Exception as e:
+        print(f"USB port selection failed: {e}")
+
+
+def init_usb(cfg={}):
     # Initialize USB host once; idempotent.
     global _usb_ready
     if usb_host is None or _usb_ready:
         return
+    _select_usb_port(cfg)
     try:
         usb_host.init()
         _usb_ready = True
@@ -862,7 +889,7 @@ def run():
     # onboard DVI's clock is fully stable (and nothing is yet touching
     # per-ms interrupts) before USB's alarm starts ticking; not yet
     # confirmed this specific reordering fixes it on real hardware.
-    _boost_clock_and_start_usb()
+    _boost_clock_and_start_usb(cfg)
     init_joystick()
     _start_bluetooth(cfg)
     if not _load_bios(cfg, has_sd):
@@ -941,7 +968,7 @@ def _ensure_cpu_clock():
         print(f"[CLK] raising to 250 MHz failed: {e}")
 
 
-def _boost_clock_and_start_usb():
+def _boost_clock_and_start_usb(cfg):
     # 2026-09-21/22: msx.boost_peri_clock() (reconfigures clk_peri, which
     # the UART is clocked from, to track clk_sys) is SKIPPED on pizero
     # specifically — real-hardware bring-up found calling it corrupts
@@ -961,7 +988,7 @@ def _boost_clock_and_start_usb():
     # branch below) once PIO-USB keyboard support exists.
     if BOARD == "pizero":
         if _DIAG_ENABLE_USB:
-            init_usb()
+            init_usb(cfg)
         else:
             print("USB host init SKIPPED (_DIAG_ENABLE_USB=False, EIO A/B test)")
         return
@@ -983,7 +1010,7 @@ def _boost_clock_and_start_usb():
             print(f"UART refresh after clk_peri change failed: {e}")
 
     # 2 — USB host
-    init_usb()
+    init_usb(cfg)
 
 
 def _mount_sd_and_load_config():
@@ -1340,9 +1367,27 @@ def _load_cart_or_disk(cfg, has_sd):
     return True
 
 
+def _audio_pin(cfg):
+    # msx.ini audio_pin=N, limited to the board's free pins so that a typo
+    # can't drive a pin wired to something else.
+    value = cfg.get('audio_pin', '').strip()
+    if not value:
+        return AUDIO_PIN
+    try:
+        pin = int(value)
+    except ValueError:
+        pin = None
+    if pin not in AUDIO_PIN_CHOICES:
+        print(f"Bad audio_pin in msx.ini: {value} (using GP{AUDIO_PIN}; allowed: {AUDIO_PIN_CHOICES})")
+        return AUDIO_PIN
+    return pin
+
+
 def _init_audio_and_ext(cfg):
     # 8 — Audio: PWM + 22050 Hz repeating timer (ISR feeds ring buffer)
-    msx.setup_audio_pwm(AUDIO_PIN)
+    pin = _audio_pin(cfg)
+    msx.setup_audio_pwm(pin)
+    print(f"Audio: PWM on GP{pin}")
     try:
         msx.set_audio_volume(int(cfg.get('volume', 256)))
         msx.set_audio_filter(int(cfg.get('audio_filter', 0)))

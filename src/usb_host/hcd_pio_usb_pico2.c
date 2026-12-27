@@ -44,6 +44,8 @@
 #include "host/hcd.h"
 #include "host/usbh.h"
 
+#include "hcd_pio_usb_diag.h"
+
 /* TinyUSB reserves rhport 0 for whichever "native" controller mode a
  * board might also use; pio_usb's single root port is addressed as
  * rhport 1 here (tuh_init(1) at the call site), matching pio_usb's own
@@ -79,10 +81,12 @@ bool hcd_init(uint8_t rhport, const tusb_rhport_init_t *rh_init) {
 }
 
 void hcd_port_reset(uint8_t rhport) {
+  hcd_diag_reset++;
   pio_usb_host_port_reset_start(PIO_USB_ROOT_IDX(rhport));
 }
 
 void hcd_port_reset_end(uint8_t rhport) {
+  hcd_diag_reset_end++;
   pio_usb_host_port_reset_end(PIO_USB_ROOT_IDX(rhport));
 }
 
@@ -143,6 +147,7 @@ bool hcd_edpt_abort_xfer(uint8_t rhport, uint8_t dev_addr, uint8_t ep_addr) {
 
 bool hcd_setup_send(uint8_t rhport, uint8_t dev_addr,
                      uint8_t const setup_packet[8]) {
+  hcd_diag_setup(dev_addr, setup_packet);
   return pio_usb_host_send_setup(PIO_USB_ROOT_IDX(rhport), dev_addr,
                                  setup_packet);
 }
@@ -175,6 +180,10 @@ static void handle_endpoint_irq(uint8_t tu_rhport, xfer_result_t result,
     }
 
     endpoint_t *ep = PIO_USB_ENDPOINT(ep_idx);
+    hcd_diag_xfer(result == XFER_RESULT_SUCCESS   ? HCD_DIAG_OK
+                  : result == XFER_RESULT_STALLED ? HCD_DIAG_STALL
+                                                  : HCD_DIAG_ERROR,
+                  ep);
     hcd_event_t event = {
         .rhport = tu_rhport,
         .event_id = HCD_EVENT_XFER_COMPLETE,
@@ -204,10 +213,12 @@ void pio_usb_host_irq_handler(uint8_t root_id) {
     handle_endpoint_irq(tu_rhport, XFER_RESULT_FAILED, &root->ep_error);
   }
   if (ints & PIO_USB_INTS_CONNECT_BITS) {
+    hcd_diag_attach++;
     hcd_event_t event = {.rhport = tu_rhport, .event_id = HCD_EVENT_DEVICE_ATTACH};
     hcd_event_handler(&event, true);
   }
   if (ints & PIO_USB_INTS_DISCONNECT_BITS) {
+    hcd_diag_detach++;
     hcd_event_t event = {.rhport = tu_rhport, .event_id = HCD_EVENT_DEVICE_REMOVE};
     hcd_event_handler(&event, true);
   }

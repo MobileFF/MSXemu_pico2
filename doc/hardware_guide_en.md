@@ -90,6 +90,18 @@ GP14 ──[R1: 1kΩ]──┬──[R2: 1kΩ]──┬─── (DC block) ─�
 - C2 (~10µF) blocks the DC component before reaching the earphone
 - Tie TIP and RING to the same signal node through independent resistors (e.g. 220Ω each) to get mono output on both channels
 
+#### PiZero: output from a Pi Zero HAT's Grove connector
+
+On the RP2350-PiZero, `audio_pin=` in `msx.ini` selects the output pin (default GP14 = header pin 7). The GPIO numbers on its 40-pin header differ in places from the Raspberry Pi's BCM numbers.
+
+| Grove (typical HAT) | Header | Raspberry Pi (BCM) | RP2350-PiZero | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| UART | 8 / 10 | GPIO14 / 15 | **GP4 / GP5** | Recommended. `audio_pin=4`, or `5` if silent |
+| I2C | 3 / 5 | GPIO2 / 3 | GP2 / GP3 | Can't be shared with `ext/dht20.py`; pull-ups on the HAT may affect the audio |
+
+- The signal is 3.3V PWM. Use a powered speaker with an analog input, or go through the RC filter above. I2S speakers won't work.
+- Wiring can vary between HATs, so check the header pin numbers in your HAT's schematic.
+
 ### 5. Joystick (optional)
 
 A standard ATARI/MSX 9-pin joystick port's signals, wired directly to GPIO (using the Pico's internal PULL_UP, active-low). Only JOY1 (one port) is supported.
@@ -124,6 +136,42 @@ For the `bldfrm_msx.sh pico2` (plain, default) target, wire the board as follows
 - Also wire GND and 5V (VBUS, to power the keyboard) to this connector.
 - **Practical note (from a sibling project's own real-hardware bring-up)**: a temporary breadboard wiring combined with an external pull-down resistor was found to make SETUP packets (short control transfers) succeed while DATA-IN packets (longer transfers) frequently failed with CRC/receive errors. Prefer a solid connection (e.g. soldered to perfboard) over a breadboard for this wiring.
 - Since the keyboard moves to PIO-USB on GP4/GP5 with this build, **do not flash it onto a Pico 2 that hasn't been wired this way** — the keyboard will simply not respond. Use the default `pico2` target (native USB host) for a normal Pico 2.
+
+#### PiZero: where the keyboard connects
+
+Set `usb_port=` in `msx.ini` (read at boot; restart after changing it).
+
+| `usb_port` | Connector |
+| :--- | :--- |
+| `onboard` | The RP2350-PiZero's own PIO-USB Type-C connector (GP28/29) |
+| `hat` | A USB-A connector wired to header pins 15/16 (GP22/23), e.g. on a Pi Zero HAT |
+| `both` | Both at the same time (experimental; confirmed on real hardware with one keyboard, not yet with two at once) |
+
+If omitted, the firmware's own default applies (`onboard` for `firmware_msx_pizero.uf2`, `hat` for `firmware_msx_pizero_gp22.uf2`). `usb_host.ports()` in the REPL shows the D+ pin and connection state of each port in use. Header wiring:
+
+| USB-A | GPIO | Header pin |
+| :--- | :--- | :--- |
+| D+ | GP22 (22Ω in series) | 15 |
+| D- | GP23 (22Ω in series) | 16 |
+| VBUS | 5V | 2 or 4 |
+| GND | GND | 14, etc. |
+
+**Limits of the onboard connector (`onboard`)**: the RP2350-PiZero board has a resistor, R22 (2.2kΩ), that pulls GP28 (D+) up to 3.3V. Because of it, `usb_host.ports()` reports a connected full-speed device even with nothing plugged in. The internal pull-down is too weak to cancel it, so software can't work around it.
+
+| Use | Recommended connector |
+| :--- | :--- |
+| Keyboard stays plugged in | `onboard`, with a full-speed keyboard or a USB hub plugged in **before power-on** (one plugged in later may not be recognized, and unplugging isn't detected) |
+| Plugging and unplugging, or a low-speed keyboard connected directly | `hat` |
+
+R22 is a surface-mount part soldered to the board; normally, leave it in place. Removing it should lift these limits (untested), but it is a board modification that may damage the board or void its warranty.
+
+#### If a keyboard isn't recognized (PiZero, and the PIO-USB `pico2` build)
+
+- Some keyboards and wireless keyboard receivers aren't recognized when plugged straight into the PIO-USB connector. Putting a **USB hub in between** can make them work (up to 4 devices besides the hub itself, including any device built into the hub). If a keyboard still isn't recognized through a hub, try a different one.
+- On the PiZero's onboard connector, R22 (see above) may be the cause. Try plugging in before power-on, putting a hub in between, or using `hat`. The `recognized devices` line of `mp/test/usb_port_test.py` shows whether a device was really recognized.
+- Two kinds of keyboard work: those with a boot-protocol keyboard interface, and those whose key data has the same layout (1 modifier byte, 1 reserved byte, 6 keys). The second kind includes receivers of wireless keyboards that combine keyboard, touchpad and media keys (key reports confirmed on real hardware with one such receiver, PiZero build). The touchpad and media keys themselves are not supported.
+- With several USB keyboards connected, their held keys are combined (up to 6 keys at once).
+- To find the cause, run `mpremote connect <port> run mp/test/usb_kbd_diag.py`. It shows how far recognition got, what the device is, and the key data received.
 
 ### 7. HDMI Mirror Output (optional, second Pico 2 + PICO-HDMI-PLUS)
 

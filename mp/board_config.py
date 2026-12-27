@@ -105,8 +105,20 @@ if BOARD == "pizero":
     # library is integrated — out of scope for this DVI-focused pass;
     # left as pin facts only (USB_HOST_DP_PIN) for whoever picks that up.
     USB_HOST_DP_PIN = 28  # D-, if needed, is always this + 1 (GPIO29)
+    # msx.ini usb_port= -> D+ pins for usb_host.set_pins(). Without it the
+    # build-time default applies (MSX_PIO_USB_DP_PIN in src/usb_host_core.c:
+    # 28, or 22 for "bldfrm_msx.sh pizero gp22"). "both" is experimental.
+    USB_HOST_PORTS = {"onboard": (28,), "hat": (22,), "both": (28, 22)}
 
-    AUDIO_PIN = 14  # 40-pin header (Pi Zero-compatible layout), same as pico2
+    AUDIO_PIN = 14  # header pin 7; default, override with msx.ini: audio_pin=
+    # Pins msx.ini's audio_pin= may select: the header GPIOs nothing else
+    # here uses (not GP0/1 = UART0, GP18-21/26/27 = joystick, GP22 = SD
+    # card detect, GP22/23 = USB keyboard with usb_port=hat or both).
+    # This board's header does NOT follow the Raspberry Pi's
+    # BCM numbering everywhere. On a Pi Zero HAT with Grove connectors:
+    #   UART Grove (header pins 8/10) = GP4/GP5  (BCM14/15 on a real Pi)
+    #   I2C Grove  (header pins 3/5)  = GP2/GP3  (ext/dht20.py uses these)
+    AUDIO_PIN_CHOICES = tuple(range(2, 18)) + (24, 25)
 
     # Joystick — same convention as pico2 (PULL_UP, active-low), pins are
     # arbitrary picks from the free 40-pin header (GP0-27) since none of
@@ -241,6 +253,7 @@ else:
     SD_DATA_BAUD = 12_000_000
 
     AUDIO_PIN    = 14
+    AUDIO_PIN_CHOICES = (14,)  # fixed wiring: msx.ini's audio_pin= is pizero-only
 
     # Joystick: Atari/MSX 9-pin port wired directly to GPIO (PULL_UP, active-low
     # switches to GND — matches the PB-1000 board's joystick convention). JOY1
@@ -259,3 +272,4 @@ else:
     # a normal native-USB-host pico2 build. Not read by any Python code;
     # see pizero's own USB_HOST_DP_PIN comment above for why.
     USB_HOST_DP_PIN = 4  # D-, if needed, is always this + 1 (GPIO5)
+    USB_HOST_PORTS = {}  # pizero-only

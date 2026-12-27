@@ -86,6 +86,8 @@ hdmi_baud=8000000
 | `rotate` | `0` | Set to `180` to flip the display 180° (LCD only — has no effect on HDMI output). Restart required |
 | `volume` | `256` | Startup volume (0-256). Also adjustable from the runtime menu's Audio Settings |
 | `audio_filter` | `0` | Startup audio low-pass filter strength (0-8) |
+| `audio_pin` | `14` | (PiZero only) GPIO number for the PWM audio. Use `4` (or `5`) for the UART Grove connector of a Pi Zero HAT. GP2-17, GP24 and GP25 are allowed; anything else prints a warning and falls back to 14. Restart required. For wiring, see "4. Audio Output" in [hardware_guide_en.md](hardware_guide_en.md) |
+| `usb_port` | (firmware default) | (PiZero only) USB keyboard connector: `onboard` = the board's PIO-USB connector, `hat` = header pins 15/16 (GP22/23), `both` = both (experimental). Restart required |
 | `display` | `lcd` | `lcd` or `hdmi`. **Mutually exclusive** (no simultaneous output) — only the chosen side's hardware is initialized at boot. Also switchable live from the runtime menu's Display Settings (or the GUI+P hotkey) |
 | `hdmi_frame_skip` | `2` | Send the HDMI bridge output every Nth frame (only matters when `display=hdmi`). `1` sends every frame |
 | `hdmi_baud` | `8000000` | SPI baud rate (Hz) for the HDMI bridge output. 5MHz/8MHz confirmed clean on real hardware — 10MHz was found to corrupt the received palette. Restart required |

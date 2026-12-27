@@ -489,7 +489,7 @@ target_include_directories(msx_usb_host_core_lib PRIVATE
     ${CMAKE_SOURCE_DIR}/boards/RPI_PICO2
     ${CMAKE_SOURCE_DIR}/boards/${BOARD}
     ${CMAKE_SOURCE_DIR}/boards/${PICO_BOARD}
-    ${CMAKE_SOURCE_DIR}/build-RPI_PICO2
+    ${CMAKE_BINARY_DIR}
     ${CMAKE_SOURCE_DIR}
 )
 
