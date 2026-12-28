@@ -225,7 +225,7 @@ static volatile uint32_t dvi_heartbeat = 0;
  * function, not a timing failure the library's own accounting would
  * catch. Moving it into RAM removes it from that shared bus entirely.
  * ----------------------------------------------------------------------- */
-static void __not_in_flash_func(dvi_scanline_pump)(void) {
+static void __attribute__((flatten)) __not_in_flash_func(dvi_scanline_pump)(void) {
     static uint y = 0;
 
     if (y < DVI_BORDER_Y || y >= DVI_BORDER_Y + MSX_SCREEN_H) {
@@ -268,43 +268,29 @@ static void __not_in_flash_func(dvi_scanline_pump)(void) {
     y = (y + 1 == DVI_FB_H) ? 0 : (y + 1);
 }
 
-static void core1_dvi_main(void) {
-    /* 2026-09-26 real-hardware finding: dvi_scanline_pump() and everything
-     * it calls (tmds_encode_data_channel_16bpp(), the queue_* functions,
-     * this whole file) execute from flash (XIP) on core1, since nothing
-     * here is marked __not_in_flash_func(). MicroPython's own internal
-     * flash filesystem driver (rp2_flash.c, use_multicore_lockout()) only
-     * pauses "the other core" via multicore_lockout_*_blocking() around
-     * flash erase/program IF that other core has previously called
-     * multicore_lockout_victim_init() to register as a lockout victim —
-     * grep confirms the ONLY caller of that init function anywhere in the
-     * MicroPython rp2 port is mpthreadport.c, gated on the `_thread`
-     * module actually launching core1, which we bypass entirely (we call
-     * multicore_launch_core1() ourselves). Without this call, core0 was
-     * free to erase/program flash (e.g. the mega-ROM cache writes in
-     * _load_bios()/_load_cart_or_disk(), or any internal filesystem
-     * journal write during earlier steps) while core1 kept trying to
-     * fetch DVI code from that same flash — XIP is unavailable for the
-     * whole duration of a flash erase/program op, so any such fetch on
-     * core1 hangs/faults, permanently stopping the DVI DMA IRQ from ever
-     * running again (PIO stalls once its TX FIFO drains) — this matches
-     * the real-hardware symptom exactly: full "No Signal" (not just
-     * corrupted-but-locked "snow") appearing at multiple, seemingly
-     * unrelated steps of the boot sequence, unrecoverable without a
-     * hardware reset. Registering as a lockout victim here makes core0's
-     * flash operations correctly pause core1 (parked in RAM-resident code
-     * with interrupts off — see pico/multicore.h's own doc comment) for
-     * their duration instead of racing it. DVI will still visibly stall
-     * during any flash write (a bounded, recoverable gap once buffers
-     * refill), which is expected and fine — the alternative was a
-     * permanent core1 crash. */
-    multicore_lockout_victim_init();
+/* Set by core1 once it runs from RAM only; core0 must not touch flash
+ * (erase/program) before that. */
+static volatile bool dvi_core1_in_ram = false;
 
+/* 2026-12-27: everything core1 executes after start-up is in RAM — this
+ * idle loop, the DMA IRQ handler (dvi.c, flattened so that no helper is
+ * left in flash) and dvi_scanline_pump() — so core0 can erase/program flash
+ * while core1 keeps the picture going.
+ *
+ * core1 deliberately does NOT register as a multicore lockout victim any
+ * more (it did from 2026-09-26): MicroPython's rp2_flash.c only locks out a
+ * core1 started by _thread, so that never protected filesystem writes; and
+ * where a lockout does happen (cart_xip.c) it is harmful, because core1
+ * then misses the DMA IRQ for ~45ms per sector while the DMA control
+ * channels run on past the end of their block lists.
+ *
+ * bldfrm_msx.sh checks the built image for calls from these functions into
+ * flash. */
+static void __attribute__((noinline)) __not_in_flash_func(core1_dvi_main)(void) {
     dvi_register_irqs_this_core(&dvi0, DMA_IRQ_1);
     dvi_start(&dvi0);
-    /* Everything DVI-related happens in the IRQ (dvi_scanline_pump(),
-     * above) — core1's own execution context has nothing left to do
-     * except stay responsive to lockout requests from core0. */
+    dvi_core1_in_ram = true;
+    __sev();
     while (true) {
         __wfe();
     }
@@ -361,7 +347,9 @@ bool msx_init_display_hardware_dvi(msx_state_t *msx) {
         dvi_scanline_pump();
     }
 
+    dvi_core1_in_ram = false;
     multicore_launch_core1(core1_dvi_main);
+    while (!dvi_core1_in_ram) tight_loop_contents();
 
     dvi_ready = true;
     msx->display_ready = true;  /* reused as the generic "a display backend is up" flag */

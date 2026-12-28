@@ -173,7 +173,11 @@ void __dvi_func(dvi_scanbuf_main_16bpp)(struct dvi_inst *inst) {
 	__builtin_unreachable();
 }
 
-static void __dvi_func(dvi_dma_irq_handler)(struct dvi_inst *inst) {
+// 2026-12-27 LOCAL PATCH (not upstream — see PROVENANCE.md): flatten. The
+// queue_*_u32() and dma_channel_get_default_config() inlines were otherwise
+// emitted as out-of-line copies in flash, so this RAM handler died (core1
+// fault) whenever it ran while core0 was erasing/programming the flash.
+static void __attribute__((flatten)) __dvi_func(dvi_dma_irq_handler)(struct dvi_inst *inst) {
 	// Every fourth interrupt marks the start of the horizontal active region. We
 	// now have until the end of this region to generate DMA blocklist for next
 	// scanline.

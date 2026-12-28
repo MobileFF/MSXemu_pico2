@@ -135,7 +135,11 @@ static inline void sdcard_apply_format(spi_inst_t *spi, uint32_t baud) {
 //   src == NULL  -> read-only transfer (TX drives constant 0xFF)
 //   dest == NULL -> write-only transfer (RX discarded)
 static void sdcard_spi_transfer(sdcard_c_obj_t *self, size_t len, const uint8_t *src, uint8_t *dest) {
-    static const uint8_t ff_byte = 0xFF;
+    // Must be in RAM, not const (flash): the TX DMA channel re-reads it for
+    // every byte. A DMA read that waits for flash (XIP cache miss) stalls the
+    // whole DMA engine, including PiZero's DVI channels, whose PIO FIFOs then
+    // run dry and the monitor loses the picture (2026-12-28).
+    static uint8_t __not_in_flash("sdcard_c") ff_byte = 0xFF;
     bool read_only = (src == NULL);
     bool write_only = (dest == NULL);
 

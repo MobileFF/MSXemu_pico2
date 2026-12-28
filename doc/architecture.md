@@ -70,7 +70,7 @@
 1. **フル RAM ロード** (`msx_load_cart()`) — ROM全体をヒープに `malloc()` してコピー。32KB以下の非バンク切替カートリッジ向け。
 2. **ページング方式** (`msx_load_cart_paged()`) — バンク切替の大容量カートリッジ（いわゆるメガロム、128KB〜1MB）向け。ROM全体をRAMに載せず、**現在バンク切替で選択されている4つの8KBウィンドウ分（常時32KB固定）だけ**をキャッシュに保持する。バンク切替の書き込みを検知すると、呼び出し側が登録したコールバック（`msx_cart_fetch_fn`）経由で該当8KBページを取得する。C コア自体はストレージの種類（SDカードか内蔵フラッシュか）を意識しない。
 
-3. **XIP方式** (`msx_load_cart_xip()`、2026-11-10〜、Pico 2のみ) — メガロム全体を、ファームウェア末尾とファイルシステムの間の空きフラッシュ（約0.5MB、`src/msx/cart_xip.c` が `__flash_binary_end` と `MICROPY_HW_FLASH_STORAGE_BASE` から実行時に算出。ビルド設定は変更しない）に置き、XIP経由で直接読む。窓ごとの読み出しポインタ（`cart_win[]`）を持ち、バンク切替はポインタの付け替えだけになる（フェッチ・RAMキャッシュなし）。先頭4KBの見出し（パス・サイズ・書き込み時のファームウェア終端）が一致すれば再書き込みを省く。空きに入らないROM・PiZeroは2.のページング方式になる。
+3. **XIP方式** (`msx_load_cart_xip()`、2026-11-10〜、PiZeroは2026-12-27〜) — メガロム全体を、ファームウェア末尾とファイルシステムの間の空きフラッシュ（約0.5MB、PiZeroは約1.5MB。`src/msx/cart_xip.c` が `__flash_binary_end` と `MICROPY_HW_FLASH_STORAGE_BASE` から実行時に算出。ビルド設定は変更しない）に置き、XIP経由で直接読む。窓ごとの読み出しポインタ（`cart_win[]`）を持ち、バンク切替はポインタの付け替えだけになる（フェッチ・RAMキャッシュなし）。先頭4KBの見出し（パス・サイズ・書き込み時のファームウェア終端）が一致すれば再書き込みを省く。空きに入らないROMは2.のページング方式になる（PiZeroではページキャッシュ用のRAMが足りないため読み込みを拒否する）。
 
 対応マッパー: `MSX_MAPPER_PLAIN`（非バンク切替）/ `MSX_MAPPER_ASCII8` / `MSX_MAPPER_ASCII16` / `MSX_MAPPER_KONAMI` / `MSX_MAPPER_KONAMI_SCC`（0x5000/0x7000/0x9000/0xB000切替、0x9000側バンク下位6bitが0x3Fのとき0x9800〜にSCC）/ `MSX_MAPPER_RTYPE` / `MSX_MAPPER_FMPAC`（0x18の `"PAC2OPLL"` で判定）。Z80は8KBごとの直接読み出し表（`msx_rmap_update()`、`memory_map.md` 参照）で通常のROM/RAMを読む。ROMの内容をスキャンしてバンク切替パターンを検出する簡易ヒューリスティック（`detect_mapper()`）による自動判定にも対応。
 

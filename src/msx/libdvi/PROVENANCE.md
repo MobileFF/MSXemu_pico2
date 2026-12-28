@@ -37,6 +37,12 @@ local modification freely, and this project's producer design — one
 buffer per IRQ, no faster — is likely specific enough to this port that
 upstream's own typical usage pattern may not hit it the same way).
 
+**2026-12-27**, second deviation in `dvi.c`: `dvi_dma_irq_handler()` is
+marked `flatten`, so that the queue and DMA-config inline functions it uses
+are compiled into the RAM-resident handler instead of separate copies in
+flash. Without this, core1 faulted if the IRQ fired while core0 was
+erasing or programming the flash.
+
 Not copied: the fork's own `common_dvi_pin_configs.h` (this project
 defines its own `waveshare_rp2350_pizero_dvi_cfg` directly in
 `src/msx/display/disp_dvi.c` instead of depending on upstream's macro-

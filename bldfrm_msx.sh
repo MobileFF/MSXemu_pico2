@@ -667,6 +667,20 @@ if [ -f "${UF2}" ]; then
         exit 1
     fi
     echo "C heap  : ${MICROPY_C_HEAP_SIZE_VAL} bytes"
+    if [ "${TARGET}" = "pizero" ]; then
+        # core1 keeps driving DVI while core0 writes flash, so its code must
+        # be in RAM. Only panic() may be called through a veneer into flash.
+        DVI_FLASH_CALLS=$(arm-none-eabi-objdump -d "${BUILD_DIR}/firmware.elf" \
+            | awk '/^[0-9a-f]+ <.*>:$/ {f=$2; next}
+                   f ~ /^<(dvi_dma_irq_handler|dvi_dma1_irq|dvi_scanline_pump|dvi_timing_state_advance|dvi_update_scanline_data_dma|tmds_encode_data_channel_16bpp)>:$/ && /_veneer>/ && !/__panic_veneer>/ {print f, $NF}')
+        if [ -n "${DVI_FLASH_CALLS}" ] || \
+           ! arm-none-eabi-nm "${BUILD_DIR}/firmware.elf" | grep -q '^20.* dvi_dma_irq_handler$'; then
+            echo "=== Build FAILED (${TARGET}): DVI interrupt code calls into flash ==="
+            echo "${DVI_FLASH_CALLS}"
+            exit 1
+        fi
+        echo "DVI IRQ : RAM only"
+    fi
 fi
 OUT_DIR="${SCRIPT_DIR}/firmware"
 echo ""

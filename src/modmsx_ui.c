@@ -897,7 +897,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(ui_list_save_slots_obj, 1, 2, ui_list
 /* ---------------------------------------------------------------------
  * Phase 3 (2026-10-16): msx.ini config I/O + cartridge loading, ported
  * from mp/msx_menu.py. This is the highest-risk phase so far (real-
- * hardware-tuned heuristics: the pizero Mega-ROM refusal, the KONAMI
+ * hardware-tuned heuristics: the pizero Mega-ROM handling, the KONAMI
  * mapper-detection fallback, the flash-cache invalidate-before-write
  * ordering) — ported as a careful line-by-line translation rather than
  * a redesign, specifically to preserve every one of those behaviors
@@ -1456,16 +1456,6 @@ static mp_obj_t ui_load_cart_smart(mp_obj_t msx_module_obj, mp_obj_t slot_obj, m
     mp_obj_get_array(stat_result, &stat_len, &stat_items);
     mp_int_t size = mp_obj_get_int(stat_items[6]);
 
-#ifdef MSX_BOARD_PIZERO
-    /* 2026-10-05: Mega ROM (paged) loading disabled on pizero -- real-
-     * hardware finding, see msx_menu.py's own long comment history for
-     * the full writeup (core1/DVI crash, root cause not isolated). */
-    if (size > UI_CART_INRAM_MAX) {
-        mp_raise_msg_varg(&mp_type_RuntimeError,
-            MP_ERROR_TEXT("Mega ROM %dKB not supported on PiZero"), (int)(size / 1024));
-    }
-#endif
-
     if (size <= UI_CART_INRAM_MAX) {
         uint8_t *view = msx_cart_alloc(msx, (uint8_t)slot, (uint32_t)size);
         if (view == NULL) {
@@ -1493,6 +1483,16 @@ static mp_obj_t ui_load_cart_smart(mp_obj_t msx_module_obj, mp_obj_t slot_obj, m
     if (ui_load_cart_xip(msx, slot, path_obj, size)) {
         return mp_const_true;
     }
+
+#ifdef MSX_BOARD_PIZERO
+    /* 2026-12-27: XIP only on PiZero. The paged path below needs a 32KB
+     * page cache that barely fits in the C heap next to the DVI buffers. */
+    if ((uint32_t)size > cart_xip_capacity()) {
+        mp_raise_msg_varg(&mp_type_RuntimeError, MP_ERROR_TEXT("Mega ROM %dKB too big (max %dKB)"),
+                          (int)(size / 1024), (int)(cart_xip_capacity() / 1024));
+    }
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Mega ROM flash copy failed"));
+#endif
 
     if (!ui_flash_cache_valid(path_obj, size)) {
         ui_copy_to_flash_cache(path_obj, size);

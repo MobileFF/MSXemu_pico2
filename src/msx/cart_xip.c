@@ -25,9 +25,12 @@
  *
  * Flash erase/program follows rp2_flash.c's own critical section
  * (other core locked out if it registered as a lockout victim, IRQs off,
- * then flash timing restored via rp2_flash_set_timing()). Not used on
- * PiZero (core1 drives DVI there; Mega ROMs are refused on that board
- * anyway — see modmsx_ui.c).
+ * then flash timing restored via rp2_flash_set_timing()). On PiZero core1
+ * drives DVI from RAM-only code and is not a lockout victim, so the picture
+ * keeps running during the copy (2026-12-27, see disp_dvi.c). The area is
+ * capped at 2MB there: builds differ in where the filesystem starts (2MB
+ * with MicroPython 1.29-preview, 14.6MB with 1.28, which ignores the size
+ * set in mpconfigboard.cmake), and this leaves both layouts untouched.
  */
 #include "cart_xip.h"
 
@@ -66,18 +69,16 @@ static uint32_t fw_end_offset(void) {
 }
 
 bool cart_xip_region(uint32_t *offset, uint32_t *len) {
-#if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
-    (void)offset; (void)len;
-    return false;
-#else
     uint32_t start = (fw_end_offset() + XIP_SECTOR - 1) & ~(uint32_t)(XIP_SECTOR - 1);
     uint32_t end   = (uint32_t)(MICROPY_HW_FLASH_STORAGE_BASE - MICROPY_HW_ROMFS_BYTES);
+#if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
+    if (end > 2u * 1024 * 1024) end = 2u * 1024 * 1024;
+#endif
     end &= ~(uint32_t)(XIP_SECTOR - 1);
     if (end <= start || end - start < 16u * XIP_SECTOR) return false;
     *offset = start;
     *len    = end - start;
     return true;
-#endif
 }
 
 uint32_t cart_xip_capacity(void) {
