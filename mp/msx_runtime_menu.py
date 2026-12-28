@@ -37,6 +37,9 @@ _RUNTIME_ITEMS = ["Swap Cartridge", "Switch to Disk Mode", "Read Real Cartridge"
 _VOLUME_STEP = 16
 _VOLUME_MAX  = 256
 _FILTER_MAX  = 8
+# YM2413 level (msx.ini fm_volume=; 256 = default).
+_FM_VOLUME_STEP = 32
+_FM_VOLUME_MAX  = 1024
 
 
 def _draw_runtime_menu(canvas, cursor, msg="", items=_RUNTIME_ITEMS):
@@ -67,13 +70,14 @@ def _draw_runtime_menu(canvas, cursor, msg="", items=_RUNTIME_ITEMS):
         pass
 
 
-def _draw_audio_settings(canvas, cursor, volume, filt, msg=""):
+def _draw_audio_settings(canvas, cursor, volume, filt, fm, msg=""):
     _echo_msg(msg)
     canvas.clear(C_BLACK)
     canvas.rect(0, 0, canvas.W, 12, C_YELLOW, fill=True)
     canvas.text("AUDIO SETTINGS", 2, 2, C_BLACK)
 
-    rows = [f"Volume: {volume}", f"Filter: {filt}"]
+    rows = [f"Volume: {volume}", f"Filter: {filt}",
+            f"FM Volume: {fm[1]}{'' if fm[0] else ' (fm=off)'}"]
     y = 20
     for i, label in enumerate(rows):
         if i == cursor:
@@ -93,9 +97,9 @@ def _draw_audio_settings(canvas, cursor, volume, filt, msg=""):
 
 
 def _show_audio_settings_menu(msx_module, usb_host_mod, config_path):
-    # Live-adjustable Volume/Filter screen. Changes take effect immediately
-    # (msx_module.set_audio_volume/set_audio_filter) so you hear the result
-    # while adjusting. ENTER persists both values into msx.ini via
+    # Volume/Filter/FM Volume screen. Changes are applied immediately, but
+    # the emulation is paused in the menu, so they are heard once it is
+    # closed. ENTER persists the values into msx.ini via
     # save_config(); ESC returns without writing the file (the
     # live-adjusted values remain in effect for the rest of this session
     # either way).
@@ -105,9 +109,10 @@ def _show_audio_settings_menu(msx_module, usb_host_mod, config_path):
     cursor = 0
     volume = msx_module.get_audio_volume()
     filt   = msx_module.get_audio_filter()
+    fm     = msx_module.get_fm()   # (enabled, gain)
     msg = ""
 
-    _draw_audio_settings(canvas, cursor, volume, filt, msg)
+    _draw_audio_settings(canvas, cursor, volume, filt, fm, msg)
     _wait_key_release(usb_host_mod)
 
     last_key = 0
@@ -122,33 +127,37 @@ def _show_audio_settings_menu(msx_module, usb_host_mod, config_path):
 
         msg = ""
         if key == HID_UP or key == HID_DOWN:
-            cursor = 1 - cursor
+            cursor = (cursor + (-1 if key == HID_UP else 1)) % 3
         elif key == HID_LEFT or key == HID_RIGHT:
             sign = -1 if key == HID_LEFT else 1
             if cursor == 0:
                 volume = max(0, min(_VOLUME_MAX, volume + sign * _VOLUME_STEP))
                 msx_module.set_audio_volume(volume)
-            else:
+            elif cursor == 1:
                 filt = max(0, min(_FILTER_MAX, filt + sign))
                 msx_module.set_audio_filter(filt)
+            else:
+                fm = (fm[0], max(0, min(_FM_VOLUME_MAX, fm[1] + sign * _FM_VOLUME_STEP)))
+                msx_module.set_fm(*fm)
         elif key == HID_ENTER:
             _wait_key_release(usb_host_mod)
             if config_path is None:
                 msg = "No config path — not saved"
             else:
                 try:
-                    save_config(config_path, {'volume': volume, 'audio_filter': filt})
+                    save_config(config_path, {'volume': volume, 'audio_filter': filt,
+                                              'fm_volume': fm[1]})
                     msg = "Saved to msx.ini"
                 except Exception as e:
                     msg = f"Save failed: {e}"
-            _draw_audio_settings(canvas, cursor, volume, filt, msg)
+            _draw_audio_settings(canvas, cursor, volume, filt, fm, msg)
             time.sleep_ms(800)
             return
         elif key == HID_ESC:
             _wait_key_release(usb_host_mod)
             return
 
-        _draw_audio_settings(canvas, cursor, volume, filt, msg)
+        _draw_audio_settings(canvas, cursor, volume, filt, fm, msg)
 
 
 def show(msx_module, usb_host_mod, rom_dir, exclude_names,
@@ -223,6 +232,10 @@ def show(msx_module, usb_host_mod, rom_dir, exclude_names,
         items[1] = "Switch to Cart Mode"
         # slot 0 holds the Disk ROM in disk mode — a real cart can't go there
         items.remove("Read Real Cartridge")
+    # pizero: every Display Settings row is for the LCD or the HDMI bridge,
+    # and it has neither (opening it crashed the menu, 2026-12-28).
+    if display_state and display_state.get('display') == 'dvi':
+        items.remove("Display Settings")
     # 2026-11-29: Bluetooth keyboards — only on firmware that has the
     # bluetooth module at all (Pico 2 W, bldfrm_msx.sh's "pico2w").
     try:

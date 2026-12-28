@@ -33,6 +33,7 @@
  * set in mpconfigboard.cmake), and this leaves both layouts untouched.
  */
 #include "cart_xip.h"
+#include "msx_core.h"
 
 #include <string.h>
 #include "mpconfigport.h"
@@ -55,6 +56,7 @@ extern char __flash_binary_end;
 #define XIP_SECTOR      FLASH_SECTOR_SIZE   /* 4096 */
 #define XIP_HDR_MAGIC   "MSXXIP01"
 #define XIP_PATH_MAX    200
+#define XIP_PIZERO_END  (2u * 1024 * 1024)
 
 typedef struct {
     char     magic[8];
@@ -72,7 +74,8 @@ bool cart_xip_region(uint32_t *offset, uint32_t *len) {
     uint32_t start = (fw_end_offset() + XIP_SECTOR - 1) & ~(uint32_t)(XIP_SECTOR - 1);
     uint32_t end   = (uint32_t)(MICROPY_HW_FLASH_STORAGE_BASE - MICROPY_HW_ROMFS_BYTES);
 #if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
-    if (end > 2u * 1024 * 1024) end = 2u * 1024 * 1024;
+    if (end > XIP_PIZERO_END) end = XIP_PIZERO_END;
+    end -= CART_XIP_FM_SIZE;   /* FM-BIOS, see cart_xip_fm_rom() */
 #endif
     end &= ~(uint32_t)(XIP_SECTOR - 1);
     if (end <= start || end - start < 16u * XIP_SECTOR) return false;
@@ -105,6 +108,7 @@ const uint8_t *cart_xip_lookup(const char *path, size_t path_len, uint32_t size)
 /* rp2_flash.c's begin/end_critical_flash_section(), minus PSRAM (not
  * enabled on these boards). */
 static uint32_t flash_begin(bool *locked) {
+    msx_fm_sync();   /* PiZero: core1's YM2413 render uses code in flash */
     *locked = multicore_lockout_victim_is_initialized(1 - get_core_num());
     if (*locked) multicore_lockout_start_blocking();
     return save_and_disable_interrupts();
@@ -164,3 +168,23 @@ const uint8_t *cart_xip_commit(const char *path, size_t path_len, uint32_t size,
     program(off, scratch_page, FLASH_PAGE_SIZE);
     return cart_xip_lookup(path, path_len, size);
 }
+
+#if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
+const uint8_t *cart_xip_fm_rom(void) {
+    uint32_t off, len;
+    if (!cart_xip_region(&off, &len)) return NULL;
+    return (const uint8_t *)(XIP_BASE + off + len);
+}
+
+bool cart_xip_fm_put(uint32_t index, const uint8_t *buf, bool *written) {
+    const uint8_t *rom = cart_xip_fm_rom();
+    if (!rom || index >= CART_XIP_FM_SIZE / XIP_SECTOR) return false;
+    const uint8_t *dst = rom + index * XIP_SECTOR;
+    if (memcmp(dst, buf, XIP_SECTOR) == 0) return true;
+    uint32_t off = (uint32_t)((uintptr_t)dst - XIP_BASE);
+    erase_sector(off);
+    program(off, buf, XIP_SECTOR);
+    *written = true;
+    return memcmp(dst, buf, XIP_SECTOR) == 0;
+}
+#endif

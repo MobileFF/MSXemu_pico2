@@ -13,7 +13,7 @@
  *  - No precomputed default_patch[][] table (~5.9KB of RAM for all three
  *    tone sets): OPLL_resetPatch() expands the requested set from the
  *    const default_inst[] dump on each call instead (reset only).
- *  - 2026-11-12 (Pico 2, FM on core1): the per-sample path — OPLL_calc(),
+ *  - 2026-11-12 (FM on core1; PiZero too since 2026-12-28): the per-sample path — OPLL_calc(),
  *    update_output() (everything it inlines) and the tables it reads — is
  *    placed in RAM (E2413_RAM_*). From XIP flash, core1's constant
  *    fetches evicted core0's code and the XIP cart ROM from the shared XIP
@@ -25,6 +25,10 @@
  *    (micropython_msx.cmake; -O3 inlined update_output() to 4.2KB). The
  *    helpers -Os leaves out of line (calc_slot_*, to_linear, wave_lookup,
  *    update_noise) are in RAM too: ~3.4KB of RAM in total.
+ *  - 2026-12-28 speed-up, output sample-identical: without the rate
+ *    converter only the last of the ~2.2 native samples per OPLL_calc() is
+ *    heard, so carriers, drums and mixing are skipped for the others; silent
+ *    slots skip the wave lookup; update_noise() steps in one go.
  */
 /**
  * emu2413 v1.6.4
@@ -56,9 +60,9 @@
 
 #define _PI_ 3.14159265358979323846264338327950288
 
-/* Pico 2 only (FM on core1); PiZero keeps everything in flash. */
+/* On hardware (FM on core1). */
 #if defined(__has_include)
-#if __has_include("pico.h") && !(defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO)
+#if __has_include("pico.h")
 #define E2413_HOT_IN_RAM 1
 #endif
 #endif
@@ -764,12 +768,13 @@ static void update_ampm(OPLL *opll) {
 }
 
 static void E2413_RAM_FUNC(update_noise)(OPLL *opll, int cycle) {
-  int i;
-  for (i = 0; i < cycle; i++) {
-    if (opll->noise & 1) {
-      opll->noise ^= 0x800200;
-    }
-    opll->noise >>= 1;
+  /* `n` LFSR steps at once. Feedback enters at bits 23 and 9, so the low 9
+   * bits tested by up to 9 steps are still the original ones. */
+  while (cycle > 0) {
+    const int n = cycle > 9 ? 9 : cycle;
+    const uint32_t b = opll->noise & ((1u << n) - 1);
+    opll->noise = (opll->noise >> n) ^ (b << (23 - n)) ^ (b << (9 - n));
+    cycle -= n;
   }
 }
 
@@ -861,6 +866,12 @@ static INLINE void calc_envelope(OPLL_SLOT *slot, OPLL_SLOT *buddy, uint16_t eg_
   }
 
   mask = (1 << slot->eg_shift) - 1;
+
+  /* these states only act when the masked counter is 0 */
+  if (!test && (eg_counter & mask) &&
+      (slot->eg_state == SUSTAIN || slot->eg_state == RELEASE || slot->eg_state == DAMP)) {
+    return;
+  }
 
   if (slot->eg_state == ATTACK) {
     if (0 < slot->eg_out && 0 < slot->eg_rate_h && (eg_counter & mask & ~3) == 0) {
@@ -967,19 +978,26 @@ static INLINE int16_t E2413_RAM_FUNC(to_linear)(uint16_t h, OPLL_SLOT *slot, int
 static INLINE int16_t E2413_RAM_FUNC(calc_slot_car)(OPLL *opll, int ch, int16_t fm) {
   OPLL_SLOT *slot = CAR(opll, ch);
 
-  uint8_t am = slot->patch->AM ? opll->lfo_am : 0;
+  uint8_t am;
 
-  slot->output[1] = slot->output[0];
-  slot->output[0] = to_linear(wave_lookup(slot, (slot->pg_out + 2 * (fm >> 1)) & (PG_WIDTH - 1)), slot, am);
-
-  return slot->output[0];
+  if (slot->eg_out > EG_MAX)
+    return 0;
+  am = slot->patch->AM ? opll->lfo_am : 0;
+  return to_linear(wave_lookup(slot, (slot->pg_out + 2 * (fm >> 1)) & (PG_WIDTH - 1)), slot, am);
 }
 
 static INLINE int16_t E2413_RAM_FUNC(calc_slot_mod)(OPLL *opll, int ch) {
   OPLL_SLOT *slot = MOD(opll, ch);
 
-  int16_t fm = slot->patch->FB > 0 ? (slot->output[1] + slot->output[0]) >> (9 - slot->patch->FB) : 0;
-  uint8_t am = slot->patch->AM ? opll->lfo_am : 0;
+  int16_t fm;
+  uint8_t am;
+
+  if (slot->eg_out > EG_MAX) {
+    slot->output[1] = slot->output[0];
+    return slot->output[0] = 0;
+  }
+  fm = slot->patch->FB > 0 ? (slot->output[1] + slot->output[0]) >> (9 - slot->patch->FB) : 0;
+  am = slot->patch->AM ? opll->lfo_am : 0;
 
   slot->output[1] = slot->output[0];
   slot->output[0] = to_linear(wave_lookup(slot, (slot->pg_out + fm) & (PG_WIDTH - 1)), slot, am);
@@ -1033,13 +1051,27 @@ static INLINE int16_t calc_slot_hat(OPLL *opll) {
 #define _MO(x) (-(x) >> 1)
 #define _RO(x) (x)
 
-static void E2413_RAM_FUNC(update_output)(OPLL *opll) {
+/* audible = 0: this sample will be dropped. Advance all state (including the
+ * modulators' feedback history) but don't compute the channel outputs. */
+static void E2413_RAM_FUNC(update_output)(OPLL *opll, int audible) {
   int16_t *out;
   int i;
 
   update_ampm(opll);
-  update_short_noise(opll);
+  if (audible)
+    update_short_noise(opll);
   update_slots(opll);
+
+  if (!audible) {
+    const int n = opll->rhythm_mode ? 7 : 9;
+    for (i = 0; i < n; i++) {
+      const uint32_t m = (i == 6 && opll->rhythm_mode) ? OPLL_MASK_BD : OPLL_MASK_CH(i);
+      if (!(opll->mask & m))
+        calc_slot_mod(opll, i);
+    }
+    update_noise(opll, 18);
+    return;
+  }
 
   out = opll->ch_out;
 
@@ -1544,8 +1576,12 @@ static INLINE uint32_t get_conv_phase(OPLL *opll) {
 int16_t E2413_RAM_FUNC(OPLL_calc)(OPLL *opll) {
   while (opll->out_step > opll->out_time) {
     opll->out_time += opll->inp_step;
-    update_output(opll);
-    mix_output(opll);
+    if (opll->conv || opll->out_step <= opll->out_time) {
+      update_output(opll, 1);
+      mix_output(opll);
+    } else {
+      update_output(opll, 0);
+    }
   }
   opll->out_time -= opll->out_step;
   if (opll->conv) {
@@ -1557,7 +1593,7 @@ int16_t E2413_RAM_FUNC(OPLL_calc)(OPLL *opll) {
 void OPLL_calcStereo(OPLL *opll, int32_t out[2]) {
   while (opll->out_step > opll->out_time) {
     opll->out_time += opll->inp_step;
-    update_output(opll);
+    update_output(opll, 1);
     mix_output_stereo(opll);
   }
   opll->out_time -= opll->out_step;

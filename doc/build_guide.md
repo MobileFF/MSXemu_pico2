@@ -125,15 +125,15 @@ BIOS ROM は著作権の都合上このリポジトリには含まれていま�
 
 ## デバイスへの Python ファイル転送
 
-`mpremote` を使って `mp/` 以下の Python ファイルを Pico のファイルシステム（ルート `/`）に転送します。
+どのファームウェア（Pico 2版、2026-12-28以降のPiZero版）にも、Pythonのコードが組み込まれています。`mpremote` でデバイスのファイルシステム（ルート `/`）に転送するのは `main.py` だけです。
 
 ```bash
 mpremote connect /dev/ttyUSB0 fs cp mp/main.py :main.py
-mpremote connect /dev/ttyUSB0 fs cp mp/msx_menu.py :msx_menu.py
-mpremote connect /dev/ttyUSB0 fs cp mp/msx_keymap.py :msx_keymap.py
 ```
 
 > シリアルポート名（`/dev/ttyUSB0` 等）は環境によって変わります。`ls /dev/ttyUSB*` で確認してください。USB-UART変換アダプタの抜き差しで番号が変わることがあります。
+
+> デバイスのルートに同じ名前の `.py` があると、組み込み版よりそちらが優先されます。開発中に変更したファイルだけを転送して試せますが、古いファイルが残っていると新しいファームウェアのコードが使われません。ファームウェアを更新したら、`main.py` と `boot.py` 以外の `.py` はデバイスから削除してください。
 
 転送後、バイト数が一致しているか確認することを推奨します（`mpremote fs cp` は稀に転送が途中で終わることがあります）:
 

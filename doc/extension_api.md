@@ -267,13 +267,17 @@ PSGの音量を設定する。0〜1024、256で従来どおり、0でミュー�
 
 内蔵FM音源（YM2413）の有効/無効と音量（256が既定、0〜1024）を設定する。`msx.ini` の `fm=` / `fm_volume=` に対応。
 
+### `msx.get_fm() -> (bool, int)`
+
+`msx.set_fm()` で設定した有効/無効と音量を返す。
+
 ### `msx.set_fm_id(enable: bool)`
 
 空のスロット2が `"APRLOPLL"` のIDを返すかどうか（既定 False）。`msx.ini` の `fm_id=` に対応。BIOSは無いので、FM-BIOSを呼ぶソフトには `msx_ui.load_fm_rom(path)`（`fm_rom=`、FM-BIOSの16KBをスロット2に読み込み、マッパー名を返す）を使う。
 
 ### `msx.fm_sync()` / `msx.fm_stats() -> (wait_us, render_us, log_overflow)`
 
-Pico 2でcore1が合成中のFM音源の処理が終わるまで待つ（フラッシュに書き込む前などに呼ぶ）。`fm_stats()` はcore0がcore1を待った時間・core1の合成時間（いずれも累計µs）と、書き込み記録のあふれ回数を返す（PiZeroでは0）。
+core1が合成中のFM音源の処理が終わるまで待つ（フラッシュに書き込む前などに呼ぶ）。`fm_stats()` はcore0がcore1を待った時間・core1の合成時間（いずれも累計µs）と、書き込み記録のあふれ回数を返す。PiZeroの合成時間には、その間に動いたDVIの割り込みも含まれる。
 
 ### `msx.get_audio_clip_count() -> int`
 

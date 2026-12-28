@@ -1553,10 +1553,43 @@ static MP_DEFINE_CONST_FUN_OBJ_3(ui_load_cart_smart_obj, ui_load_cart_smart);
  * an FM-PAC image ("PAC2OPLL" at 0x18 — its bank 0 holds the whole
  * FM-BIOS; the other banks are only the _FMPAC menu) or a 16KB MSX-MUSIC
  * ROM ("APRLOPLL"). Returns the mapper name; raises on a bad file or a
- * failed 16KB C-heap allocation (slot 2 is then left empty). */
+ * failed 16KB C-heap allocation (slot 2 is then left empty).
+ * PiZero (2026-12-28): the C heap has no room for it next to a 32KB cart, so
+ * it is copied to flash and read from there (cart_xip_fm_rom()). */
 static mp_obj_t ui_load_fm_rom(mp_obj_t path_obj) {
     msx_state_t *msx = msx_get_state();
     const uint32_t size = 0x4000;
+#ifdef MSX_BOARD_PIZERO
+    uint8_t *buf = msx_get_scratch_buf();   /* 4KB */
+    uint8_t mapper = MSX_MAPPER_PLAIN;
+    bool bad = false, failed = false, written = false;
+    mp_obj_t f = ui_open_file(path_obj, MP_QSTR_rb);
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        for (uint32_t i = 0; i < size / 4096u && !bad && !failed; i++) {
+            if (ui_readinto_chunked_c(f, buf, 4096) != 4096) {
+                bad = true;
+            } else if (i == 0) {
+                if (memcmp(buf + 0x18, "PAC2OPLL", 8) == 0) mapper = MSX_MAPPER_FMPAC;
+                else if (memcmp(buf + 0x18, "APRLOPLL", 8) != 0) bad = true;
+                else mapper = MSX_MAPPER_PLAIN;
+                msx_eject_cart(msx, 1);   /* may be using the old copy */
+            }
+            if (!bad) failed = !cart_xip_fm_put(i, buf, &written);
+        }
+        nlr_pop();
+    } else {
+        mp_stream_close(f);
+        msx_eject_cart(msx, 1);
+        nlr_jump(nlr.ret_val);
+    }
+    mp_stream_close(f);
+    if (written) usb_host_core_force_reconnect();   /* see ui_load_cart_xip() */
+    if (bad) mp_raise_ValueError(MP_ERROR_TEXT("fm_rom: not an FM-PAC / MSX-MUSIC ROM"));
+    if (failed || !msx_set_cart_rom(msx, 1, cart_xip_fm_rom(), size)) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("fm_rom: flash copy failed"));
+    }
+#else
     uint8_t *buf = msx_cart_alloc_exact(msx, 1, size);
     if (!buf) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("fm_rom: 16KB C heap alloc failed"));
     mp_obj_t f = ui_open_file(path_obj, MP_QSTR_rb);
@@ -1580,6 +1613,7 @@ static mp_obj_t ui_load_fm_rom(mp_obj_t path_obj) {
         msx_eject_cart(msx, 1);
         mp_raise_ValueError(MP_ERROR_TEXT("fm_rom: not an FM-PAC / MSX-MUSIC ROM"));
     }
+#endif
     msx_cart_finalize(msx, 1, mapper);
     return MP_OBJ_NEW_QSTR(qstr_from_str(ui_mapper_name(mapper)));
 }

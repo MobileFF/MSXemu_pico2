@@ -102,7 +102,7 @@ The first time you select one, it takes a few seconds to copy to the Pico 2's on
 
 > Supported mappers are ASCII-8 / ASCII-16 / KONAMI / KONAMI SCC. For KONAMI SCC cartridges (with the extra sound chip, e.g. Nemesis 2), the SCC is synthesized inside the emulator and played together with the PSG (adjust with `msx.ini`'s `scc=` / `scc_volume=` / `psg_volume=`). SCC+ (SNATCHER etc.) is not supported.
 
-> **Waveshare RP2350-PiZero build**: Mega ROMs are supported since the 2026-12-27 build, up to about 1.5MB. The USB keyboard does not respond while a ROM is first being copied. Games that use the FM sound chip may run slower than on the Pico 2.
+> **Waveshare RP2350-PiZero build**: Mega ROMs are supported since the 2026-12-27 build, up to about 1.5MB. The USB keyboard does not respond while a ROM is first being copied.
 
 ---
 

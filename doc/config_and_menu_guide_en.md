@@ -18,8 +18,8 @@ Controls: **Up/Down** to move between items, **ENTER** to select, **ESC** to clo
 | **Switch to Cart Mode** | (shown only in `mode=disk`) Pick a cartridge ROM → confirmation screen → writes `cart=` (and clears `mode=`) to `msx.ini`, then **reboots the MCU itself** |
 | **Save State** | Saves the current CPU/VDP/RAM/VRAM state to the SD card (takes ~2 seconds, shows a "Saving…" message). Rotates per-cartridge, next to the ROM itself, keeping up to 10 generations (e.g. `ANTADV.ROM` → `ANTADV.0.sav`, `ANTADV.1.sav`, ...) |
 | **Load State** | Pick a generation from the saved list and restore it |
-| **Audio Settings** | Opens a sub-screen for live-adjusting volume and the audio filter (see below) |
-| **Display Settings** | Opens a sub-screen for switching between LCD/HDMI output, frame skip, LCD panel model, rotation, and HDMI baud (see below) |
+| **Audio Settings** | Opens a sub-screen for adjusting volume, the audio filter and the FM volume (see below) |
+| **Display Settings** | Opens a sub-screen for switching between LCD/HDMI output, frame skip, LCD panel model, rotation, and HDMI baud (see below). Not shown on PiZero |
 | **Bluetooth** | (Pico 2 W firmware `pico2w` only) Opens the screen for pairing and forgetting Bluetooth keyboards. See [bluetooth_keyboard_en.md](bluetooth_keyboard_en.md) |
 | **Reset MSX** | Resets the Z80 (does not change the loaded cartridge) |
 | **Resume** | Closes the menu and resumes gameplay (same as ESC) |
@@ -28,12 +28,12 @@ Controls: **Up/Down** to move between items, **ENTER** to select, **ESC** to clo
 
 | Control | Behavior |
 | :--- | :--- |
-| Up/Down | Switch between the Volume / Filter fields |
-| Left/Right | Adjust the selected field's value (in steps of 16, takes effect on the audio immediately) |
-| ENTER | Writes the current Volume/Filter values to `msx.ini` and closes the screen |
+| Up/Down | Switch between the Volume / Filter / FM Volume fields |
+| Left/Right | Adjust the selected field's value (the game is paused in the menu, so the change is heard once the menu is closed) |
+| ENTER | Writes the current Volume/Filter/FM Volume values to `msx.ini` and closes the screen |
 | ESC | Closes the screen without saving (the values stay changed for the current session either way) |
 
-Volume ranges 0-256 (in steps of 16); Filter ranges 0-8 (in steps of 1).
+Volume ranges 0-256 (in steps of 16); Filter ranges 0-8 (in steps of 1); FM Volume ranges 0-1024 (in steps of 32, default 256).
 
 ### Display Settings Sub-Screen
 
@@ -87,7 +87,7 @@ hdmi_baud=8000000
 | `volume` | `256` | Startup volume (0-256). Also adjustable from the runtime menu's Audio Settings |
 | `audio_filter` | `0` | Startup audio low-pass filter strength (0-8) |
 | `audio_pin` | `14` | (PiZero only) GPIO number for the PWM audio. Use `4` (or `5`) for the UART Grove connector of a Pi Zero HAT. GP2-17, GP24 and GP25 are allowed; anything else prints a warning and falls back to 14. Restart required. For wiring, see "4. Audio Output" in [hardware_guide_en.md](hardware_guide_en.md) |
-| `usb_port` | (firmware default) | (PiZero only) USB keyboard connector: `onboard` = the board's PIO-USB connector, `hat` = header pins 15/16 (GP22/23), `both` = both (experimental). Restart required |
+| `usb_port` | `onboard` | (PiZero only) USB keyboard connector: `onboard` = the board's PIO-USB connector, `hat` = header pins 15/16 (GP22/23), `both` = both (experimental). Restart required |
 | `display` | `lcd` | `lcd` or `hdmi`. **Mutually exclusive** (no simultaneous output) — only the chosen side's hardware is initialized at boot. Also switchable live from the runtime menu's Display Settings (or the GUI+P hotkey) |
 | `hdmi_frame_skip` | `2` | Send the HDMI bridge output every Nth frame (only matters when `display=hdmi`). `1` sends every frame |
 | `hdmi_baud` | `8000000` | SPI baud rate (Hz) for the HDMI bridge output. 5MHz/8MHz confirmed clean on real hardware — 10MHz was found to corrupt the received palette. Restart required |
@@ -100,8 +100,8 @@ hdmi_baud=8000000
 | `scc_volume` | `256` | Built-in SCC level (0-1024). 256 = 1:1 with the PSG |
 | `psg_volume` | `256` | PSG level (0-1024). 256 = unchanged, `0` = mute (e.g. to listen to the SCC alone) |
 | `fm` | `on` | Set to `off` to disable the built-in FM sound (YM2413, MSX-MUSIC) |
-| `fm_volume` | `256` | FM level (0-1024) |
-| `fm_rom` | (none) | Path to an FM-BIOS: an FM-PAC image (`fmpac.rom`, only its first 16KB is used) or a 16KB MSX-MUSIC ROM, placed in cart slot 2 (uses 16KB of C heap). See "4.2 FM Sound" below |
+| `fm_volume` | `256` | FM level (0-1024). Also adjustable from the runtime menu's Audio Settings |
+| `fm_rom` | (none) | Path to an FM-BIOS: an FM-PAC image (`fmpac.rom`, only its first 16KB is used) or a 16KB MSX-MUSIC ROM, placed in cart slot 2 (uses 16KB of C heap on Pico 2; kept in flash on PiZero). See "4.2 FM Sound" below |
 | `fm_id` | `off` | `on` makes an empty slot 2 answer just the `"APRLOPLL"` ID (no BIOS behind it). Software that calls the FM-BIOS (R-Type etc.) hangs with it, so it's off by default |
 | `bluetooth` | `on` | (`pico2w` only) `off`: don't start Bluetooth at boot. It is also not started when no keyboard is remembered and `bt_pair_on_boot=off`. See [bluetooth_keyboard_en.md](bluetooth_keyboard_en.md) |
 | `bt_pair_on_boot` | `off` | (`pico2w` only) `on`: open the Bluetooth pairing screen at boot, before the ROM selector (it closes when a remembered keyboard connects) |
@@ -141,7 +141,7 @@ For KONAMI SCC mapper cartridges (Nemesis 2 etc.), the SCC (K051649) is synthesi
 
 ### 4.2 FM Sound (YM2413, MSX-MUSIC)
 
-The YM2413 is synthesized inside the emulator (emu2413) and mixed into the same PWM audio output as the PSG and SCC (`msx.ini`'s `fm=` / `fm_volume=`). It is driven by writes to ports 0x7C/0x7D and to the FM-PAC's memory-mapped 0x7FF4/0x7FF5. On Pico 2 it renders on core1, so it adds almost nothing to core0's load.
+The YM2413 is synthesized inside the emulator (emu2413) and mixed into the same PWM audio output as the PSG and SCC (`msx.ini`'s `fm=` / `fm_volume=`). It is driven by writes to ports 0x7C/0x7D and to the FM-PAC's memory-mapped 0x7FF4/0x7FF5. It renders on core1, so it adds almost nothing to core0's load.
 
 Most software only plays FM music once it detects MSX-MUSIC. That needs one of:
 

@@ -18,8 +18,8 @@ USBキーボードで **左右いずれかの GUI キー（Windowsキー/Command
 | **Switch to Cart Mode** | （`mode=disk`時のみ表示）カートリッジROMを選択→確認画面→`msx.ini`に`cart=`（と`mode=`のクリア）を書き込んでから**MCU自体を再起動**する |
 | **Save State** | 現在のCPU/VDP/RAM/VRAM状態をSDカードへ保存する（約2秒程度かかるため「Saving…」表示が出る）。カートリッジごとにROM本体の隣へ、最大10世代までローテーションしながら保存される（例: `ANTADV.ROM` → `ANTADV.0.sav`、`ANTADV.1.sav`、…） |
 | **Load State** | 保存済みの世代一覧から選んで状態を復元する |
-| **Audio Settings** | 音量・オーディオフィルタをリアルタイム調整するサブ画面を開く（下記参照） |
-| **Display Settings** | LCD/HDMIの表示先切替・フレームスキップ・LCDパネル種別・回転・HDMIボーレートを調整するサブ画面を開く（下記参照） |
+| **Audio Settings** | 音量・オーディオフィルタ・FM音源の音量をリアルタイム調整するサブ画面を開く（下記参照） |
+| **Display Settings** | LCD/HDMIの表示先切替・フレームスキップ・LCDパネル種別・回転・HDMIボーレートを調整するサブ画面を開く（下記参照）。PiZeroでは表示されない |
 | **Bluetooth** | （Pico 2 W用ファームウェア`pico2w`のみ表示）Bluetoothキーボードのペアリング・削除画面を開く。詳細は [bluetooth_keyboard.md](bluetooth_keyboard.md) |
 | **Reset MSX** | Z80をリセットする（カートリッジは変更しない） |
 | **Resume** | メニューを閉じてゲームプレイに戻る（ESCと同じ） |
@@ -28,12 +28,12 @@ USBキーボードで **左右いずれかの GUI キー（Windowsキー/Command
 
 | 操作 | 動作 |
 | :--- | :--- |
-| ↑/↓ | Volume / Filter の項目切替 |
-| ←/→ | 選択中項目の値を調整（16刻み、即座に音へ反映される） |
-| ENTER | 現在の Volume/Filter 値を `msx.ini` に書き込んで保存し、画面を閉じる |
+| ↑/↓ | Volume / Filter / FM Volume の項目切替 |
+| ←/→ | 選択中項目の値を調整（メニュー中はゲームが止まるため、メニューを閉じると音に反映される） |
+| ENTER | 現在の Volume/Filter/FM Volume 値を `msx.ini` に書き込んで保存し、画面を閉じる |
 | ESC | 保存せずに画面を閉じる（値自体は現在のセッション中は変更されたまま維持される） |
 
-Volume は 0〜256（16刻み）、Filter は 0〜8（1刻み）の範囲で調整可能。
+Volume は 0〜256（16刻み）、Filter は 0〜8（1刻み）、FM Volume は 0〜1024（32刻み、256が既定）の範囲で調整可能。
 
 ### Display Settings サブ画面
 
@@ -87,7 +87,7 @@ hdmi_baud=8000000
 | `volume` | `256` | 起動時の音量（0-256）。実行時メニューの Audio Settings からも調整可能 |
 | `audio_filter` | `0` | 起動時のオーディオローパスフィルタ強度（0-8） |
 | `audio_pin` | `14` | （PiZeroのみ）PWM音声を出すGPIO番号。Pi Zero用HATのUART GROVEから出すなら `4`（または `5`）。使えるのはGP2〜17、24、25で、それ以外は警告を出して14に戻る。再起動が必要。配線は[hardware_guide.md](hardware_guide.md)の「4. 音声出力」参照 |
-| `usb_port` | （ファームウェアの既定） | （PiZeroのみ）USBキーボードを挿すコネクタ。`onboard`=本体のPIO-USBコネクタ、`hat`=40ピンヘッダ15/16番（GP22/23）、`both`=両方（実験的）。再起動が必要 |
+| `usb_port` | `onboard` | （PiZeroのみ）USBキーボードを挿すコネクタ。`onboard`=本体のPIO-USBコネクタ、`hat`=40ピンヘッダ15/16番（GP22/23）、`both`=両方（実験的）。再起動が必要 |
 | `display` | `lcd` | `lcd` または `hdmi`。**排他**（同時出力不可） — 起動時は指定した側のハードウェアのみ初期化される。実行時メニューの Display Settings（またはGUI+Pホットキー）からライブ切替も可能 |
 | `hdmi_frame_skip` | `2` | HDMIブリッジ出力を何フレームごとに送るか（`display=hdmi`の時のみ意味を持つ）。`1`で毎フレーム送信 |
 | `hdmi_baud` | `8000000` | HDMIブリッジ出力のSPIボーレート（Hz）。実機検証済みなのは5MHz/8MHz — 10MHzは受信パレットが化けることが判明している。再起動が必要 |
@@ -100,8 +100,8 @@ hdmi_baud=8000000
 | `scc_volume` | `256` | 内蔵SCCの音量（0-1024）。256でPSGと1:1 |
 | `psg_volume` | `256` | PSGの音量（0-1024）。256で従来どおり、`0`でミュート（SCCだけを聴きたいとき等） |
 | `fm` | `on` | `off` を指定すると、内蔵のFM音源（YM2413、MSX-MUSIC）を無効にする |
-| `fm_volume` | `256` | FM音源の音量（0-1024） |
-| `fm_rom` | （なし） | FM-BIOSのパス。FM-PACのイメージ（`fmpac.rom`、先頭16KBだけを使う）または16KBのMSX-MUSIC ROMをカートスロット2に置く（Cヒープを16KB使う）。後述「4.2 FM音源」 |
+| `fm_volume` | `256` | FM音源の音量（0-1024）。実行時メニューの Audio Settings からも調整可能 |
+| `fm_rom` | （なし） | FM-BIOSのパス。FM-PACのイメージ（`fmpac.rom`、先頭16KBだけを使う）または16KBのMSX-MUSIC ROMをカートスロット2に置く（Pico 2ではCヒープを16KB使う。PiZeroではフラッシュに置く）。後述「4.2 FM音源」 |
 | `fm_id` | `off` | `on` にすると、空のスロット2が `"APRLOPLL"` のIDだけを返す（BIOSは無い）。FM-BIOSを呼ぶソフト（R-Type等）は止まるため既定はoff |
 | `bluetooth` | `on` | （`pico2w`のみ）`off`にすると起動時にBluetoothを始めない。記憶済みのキーボードがなく`bt_pair_on_boot=off`のときも始めない。[bluetooth_keyboard.md](bluetooth_keyboard.md)参照 |
 | `bt_pair_on_boot` | `off` | （`pico2w`のみ）`on`にすると起動時、ROM選択の前にBluetoothのペアリング画面を開く（記憶済みのキーボードが接続すれば閉じる） |
@@ -141,7 +141,7 @@ KONAMI SCCマッパーのカートリッジ（グラディウス2等）では、
 
 ### 4.2 FM音源（YM2413、MSX-MUSIC）
 
-YM2413をエミュレータ内で合成し（emu2413）、PSG・SCCと同じPWM音声出力に混ぜて鳴らします（`msx.ini` の `fm=` / `fm_volume=`）。ポート0x7C/0x7D、およびFM-PACのメモリ上の0x7FF4/0x7FF5への書き込みで鳴ります。Pico 2ではcore1で合成するため、core0の負荷はほとんど増えません。
+YM2413をエミュレータ内で合成し（emu2413）、PSG・SCCと同じPWM音声出力に混ぜて鳴らします（`msx.ini` の `fm=` / `fm_volume=`）。ポート0x7C/0x7D、およびFM-PACのメモリ上の0x7FF4/0x7FF5への書き込みで鳴ります。core1で合成するため、core0の負荷はほとんど増えません。
 
 多くのソフトは、MSX-MUSICがあると判定したときだけFMで演奏します。判定させるには次のどちらかが必要です。
 

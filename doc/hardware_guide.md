@@ -147,7 +147,7 @@ ATARI/MSX 標準 9 ピンジョイスティックポート相当の信号を、�
 | `hat` | 40ピンヘッダ15/16番に配線したUSB-Aコネクタ（GP22/23、Pi Zero用HATなど） |
 | `both` | 両方を同時に使う（実験的。キーボード1台での動作は実機確認済み、2台同時は未確認） |
 
-省略時はファームウェアの既定（`firmware_msx_pizero.uf2` は `onboard`、`firmware_msx_pizero_gp22.uf2` は `hat`）です。REPLの `usb_host.ports()` で、使用中のポートごとのD+ピン番号と接続状態を確認できます。ヘッダ側の配線:
+省略時は `onboard` です。REPLの `usb_host.ports()` で、使用中のポートごとのD+ピン番号と接続状態を確認できます。ヘッダ側の配線:
 
 | USB-A | GPIO | ヘッダのピン番号 |
 | :--- | :--- | :--- |

@@ -147,7 +147,7 @@ Set `usb_port=` in `msx.ini` (read at boot; restart after changing it).
 | `hat` | A USB-A connector wired to header pins 15/16 (GP22/23), e.g. on a Pi Zero HAT |
 | `both` | Both at the same time (experimental; confirmed on real hardware with one keyboard, not yet with two at once) |
 
-If omitted, the firmware's own default applies (`onboard` for `firmware_msx_pizero.uf2`, `hat` for `firmware_msx_pizero_gp22.uf2`). `usb_host.ports()` in the REPL shows the D+ pin and connection state of each port in use. Header wiring:
+If omitted, `onboard` is used. `usb_host.ports()` in the REPL shows the D+ pin and connection state of each port in use. Header wiring:
 
 | USB-A | GPIO | Header pin |
 | :--- | :--- | :--- |

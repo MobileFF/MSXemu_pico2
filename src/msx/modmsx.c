@@ -937,17 +937,19 @@ static MP_DEFINE_CONST_FUN_OBJ_0(msx_py_render_to_display_dvi_obj,
  * msx.dvi_debug()
  * Waveshare RP2350-PiZero only — real-hardware bring-up diagnostic aid,
  * see disp_dvi.c's msx_dvi_debug_info() comment. Returns
- * (heartbeat, late_scanline_ctr); call twice with a delay between to see
+ * (heartbeat, late_scanline_ctr, core1 microseconds spent encoding rows,
+ * cumulative); call twice with a delay between to see
  * whether core1's DMA IRQ is still advancing.
  * ----------------------------------------------------------------------- */
 static mp_obj_t msx_py_dvi_debug(void) {
-    uint32_t heartbeat, late_ctr;
-    msx_dvi_debug_info(&heartbeat, &late_ctr);
-    mp_obj_t items[2] = {
+    uint32_t heartbeat, late_ctr, pump_us;
+    msx_dvi_debug_info(&heartbeat, &late_ctr, &pump_us);
+    mp_obj_t items[3] = {
         mp_obj_new_int_from_uint(heartbeat),
         mp_obj_new_int_from_uint(late_ctr),
+        mp_obj_new_int_from_uint(pump_us),
     };
-    return mp_obj_new_tuple(2, items);
+    return mp_obj_new_tuple(3, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(msx_py_dvi_debug_obj, msx_py_dvi_debug);
 #endif /* MSX_BOARD_PIZERO */
@@ -1317,6 +1319,14 @@ static mp_obj_t msx_py_set_fm(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(msx_py_set_fm_obj, 1, 2, msx_py_set_fm);
 
+/* msx.get_fm() -> (enable: bool, gain: int), as set by set_fm(). */
+static mp_obj_t msx_py_get_fm(void) {
+    mp_obj_t t[2] = { mp_obj_new_bool(msx_state.fm_enabled),
+                      MP_OBJ_NEW_SMALL_INT(msx_state.fm_gain) };
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(msx_py_get_fm_obj, msx_py_get_fm);
+
 /* msx.set_fm_id(enable: bool) — empty slot 2 answers "APRLOPLL" so
  * software detects MSX-MUSIC (default off: there is no FM-BIOS behind it;
  * msx.ini fm_rom= provides a real one instead). */
@@ -1326,9 +1336,9 @@ static mp_obj_t msx_py_set_fm_id(mp_obj_t en_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(msx_py_set_fm_id_obj, msx_py_set_fm_id);
 
-/* msx.fm_sync() — Pico 2: wait for core1's YM2413 render of the last
+/* msx.fm_sync() — wait for core1's YM2413 render of the last
  * frame to finish (core1 then idles in RAM). Call before anything that
- * may write flash from Python. No-op on other boards. */
+ * may write flash from Python. */
 static mp_obj_t msx_py_fm_sync(void) {
     msx_fm_sync();
     return mp_const_none;
@@ -1808,6 +1818,7 @@ static const mp_rom_map_elem_t msx_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_scc_internal),       MP_ROM_PTR(&msx_py_set_scc_internal_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_psg_volume),         MP_ROM_PTR(&msx_py_set_psg_volume_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_fm),                 MP_ROM_PTR(&msx_py_set_fm_obj) },
+    { MP_ROM_QSTR(MP_QSTR_get_fm),                 MP_ROM_PTR(&msx_py_get_fm_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_fm_id),              MP_ROM_PTR(&msx_py_set_fm_id_obj) },
     { MP_ROM_QSTR(MP_QSTR_fm_sync),                MP_ROM_PTR(&msx_py_fm_sync_obj) },
     { MP_ROM_QSTR(MP_QSTR_fm_stats),               MP_ROM_PTR(&msx_py_fm_stats_obj) },

@@ -14,11 +14,8 @@
 #     specifically for this step (same "avoid the Google-Drive-mounted
 #     path during the actual build" reasoning already applied to src/
 #     itself — see that script's own header comment)
-#   - only points MICROPY_FROZEN_MANIFEST at this file for the pico2
-#     target (see that .cmake file's own comment for why pico2-only, for
-#     now, and src/msx/boards/WAVESHARE_RP2350_PIZERO/mpconfigboard.cmake
-#     for the prior pizero-only attempt this is deliberately NOT repeating
-#     unmodified)
+#   - points MICROPY_FROZEN_MANIFEST at this file (every board; pizero
+#     since 2026-12-28)
 #
 # $(PORT_DIR)/$(BOARD_DIR)/$(MPY_DIR)/$(MPY_LIB_DIR) are MicroPython's own
 # built-in manifest substitutions (always available, regardless of what
@@ -51,11 +48,6 @@ include("$(PORT_DIR)/boards/manifest.py")
 # several eager-imported files that attempt never touched
 # (board_config.py/msx_keymap.py/msx_ext.py/msx_menu.py) and one more
 # lazy one (msx_fdd.py) and the pure-Python SD fallback (sdcard.py).
-# Still pico2/pico2_piousb only, NOT pizero — see this file's own
-# micropython_msx.cmake wiring and doc/memory_usage.md §9.2's writeup on
-# why pizero stays excluded (its hand-tuned-tight RAM/flash layout is the
-# leading suspect for that attempt's regression, independent of which
-# REPL transport it used).
 #
 # None of these files have any module-level side effects (verified by
 # grepping for top-level statements beyond constant/def/class — only
@@ -64,9 +56,6 @@ include("$(PORT_DIR)/boards/manifest.py")
 # provide (grepped project-wide; only main.py uses
 # `if __name__ == '__main__':`, which isn't frozen).
 #
-# DO NOT extend this list to pizero without a fresh real-hardware
-# confirmation on that board specifically — see doc/memory_usage.md §9
-# before changing that.
 freeze(
     "$(MSX_MP_DIR)",
     (

@@ -30,10 +30,10 @@
 #define HAVE_PICO_SDK 0
 #endif
 
-/* 2026-11-12: YM2413 synthesis runs on core1 on boards where core1 is
- * free (Pico 2). PiZero's core1 drives DVI, so there it stays inline on
- * core0 (audio_generate_scanline()). See the "YM2413 on core1" block. */
-#if HAVE_PICO_SDK && !(defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO)
+/* YM2413 synthesis runs on core1: Pico 2 since 2026-11-12, PiZero since
+ * 2026-12-28 (between the DVI interrupts, see disp_dvi.c core1_dvi_main()).
+ * See the "YM2413 on core1" block. */
+#if HAVE_PICO_SDK
 #define MSX_FM_ON_CORE1 1
 #else
 #define MSX_FM_ON_CORE1 0
@@ -508,6 +508,14 @@ static void *cheap_malloc(size_t n) {
         p = malloc(n);
     }
     return p;
+}
+
+/* cart[slot] is C heap, or (msx_set_cart_rom()) memory-mapped flash. */
+static void cart_rom_free(uint8_t *p) {
+#if HAVE_PICO_SDK
+    if ((uintptr_t)p >= XIP_BASE && (uintptr_t)p < SRAM_BASE) return;
+#endif
+    free(p);
 }
 
 /* Called whenever a slot's cart_type has just been set: a full FM-PAC
@@ -1003,7 +1011,7 @@ uint8_t msx_port_read(z80 *cpu, uint8_t port) {
 }
 
 /* -----------------------------------------------------------------------
- * YM2413 on core1 (Pico 2) — 2026-11-12
+ * YM2413 on core1 — 2026-11-12 (Pico 2), 2026-12-28 (PiZero)
  *
  * Inline on core0, emu2413 cost ~30% of a frame (real hardware: busy
  * 90% -> 121%, 60 -> 49 FPS, and the audio underran — heard as crackle).
@@ -1019,6 +1027,11 @@ uint8_t msx_port_read(z80 *cpu, uint8_t port) {
  * (called before the runtime menu, reset, save/load) waits for the
  * current job to finish. cart_xip.c's own flash writes lock core1 out
  * explicitly (it registers as a lockout victim).
+ *
+ * PiZero: core1 belongs to disp_dvi.c, which launches it and calls
+ * msx_fm_core1_poll() from its idle loop; the DVI interrupt preempts the
+ * render. core1 is not a lockout victim there, so cart_xip.c calls
+ * msx_fm_sync() before each flash write instead.
  * ----------------------------------------------------------------------- */
 #if MSX_FM_ON_CORE1
 typedef struct { uint16_t pos; uint8_t reg; uint8_t val; } fm_wr_t;
@@ -1052,18 +1065,27 @@ static void fm_core1_render(void) {
     while (k < n) { OPLL_writeReg(o, log[k].reg, log[k].val); k++; }
 }
 
+/* Runs the pending job, if any (core1 only). RAM-resident, so that core1
+ * touches flash only while a job is pending. */
+void __attribute__((noinline)) __not_in_flash_func(msx_fm_core1_poll)(void) {
+    if (fm_job_seq == fm_done_seq) return;
+    uint32_t t0 = time_us_32();
+    fm_core1_render();
+    fm_render_us_total += time_us_32() - t0;   /* PiZero: incl. DVI interrupts */
+    __dmb();
+    fm_done_seq = fm_job_seq;
+    __sev();
+}
+
+#if !(defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO)
 static void __not_in_flash_func(fm_core1_main)(void) {
     multicore_lockout_victim_init();
     for (;;) {
-        while (fm_job_seq == fm_done_seq) __wfe();   /* RAM-resident idle */
-        uint32_t t0 = time_us_32();
-        fm_core1_render();
-        fm_render_us_total += time_us_32() - t0;
-        __dmb();
-        fm_done_seq = fm_job_seq;
-        __sev();
+        msx_fm_core1_poll();
+        __wfe();   /* a job posted after the poll has set the event flag */
     }
 }
+#endif
 
 void msx_fm_sync(void) {
     if (!fm_core1_running) return;
@@ -1078,12 +1100,17 @@ void msx_fm_sync(void) {
 }
 
 static void fm_core1_start(void) {
+#if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
+    msx_fm_sync();                    /* DVI may be running already: keep core1 */
+#else
     multicore_reset_core1();          /* also after a MicroPython soft reset */
+#endif
     fm_job_seq = fm_done_seq = 0;
     fm_log_n[0] = fm_log_n[1] = 0;
     fm_log_cur = 0;
     audio_prev_n = 0;
     fm_prev_rendered = false;
+#if !(defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO)
     /* Own stack, NOT multicore_launch_core1()'s default: this port's
      * linker script gives SCRATCH_X (the SDK's core1 stack) 0 bytes and
      * runs core0's stack across 0x2007F000-0x20082000, so the default
@@ -1093,7 +1120,12 @@ static void fm_core1_start(void) {
     static uint32_t fm_core1_stack[384];
     multicore_launch_core1_with_stack(fm_core1_main, fm_core1_stack, sizeof(fm_core1_stack));
     fm_core1_running = true;
+#endif
 }
+
+#if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
+void msx_fm_core1_ready(void) { fm_core1_running = true; }
+#endif
 
 /* End of msx_run_frame(): finish the previous frame's audio (its PSG/SCC
  * samples + core1's FM render of it) into msx->audio_buf, keep this
@@ -1266,7 +1298,7 @@ static void audio_generate_scanline(msx_state_t *msx) {
             if (msx->fm_active) {
                 /* emu2413: one loud melody channel swings ~+-4000, about
                  * twice a PSG channel (+-2040 after DC removal), so the
-                 * default gain (256) halves it. (Pico 2: same mix, done on
+                 * default gain (256) halves it. (On hardware: same mix, on
                  * core1's output in fm_core1_frame_end().) */
                 mix += ((int32_t)OPLL_calc(msx->opll) * (int32_t)msx->fm_gain) >> 9;
             }
@@ -1302,10 +1334,12 @@ void msx_init(msx_state_t *msx) {
         msx->palette565[i] = rgb888_to_565be(tms_palette_rgb888[i]);
     }
 
+#ifndef MSX_BOARD_PIZERO
     /* Precompute display-scale column mapping (avoids a division per pixel) */
     for (int ox = 0; ox < MSX_DISP_W; ox++) {
         msx->disp_col_src[ox] = (uint16_t)(ox * MSX_SCREEN_W / MSX_DISP_W);
     }
+#endif
 
     /* Initialize VDP */
     msx->vdp = vrEmuTms9918New();
@@ -1496,7 +1530,7 @@ uint8_t *msx_cart_alloc(msx_state_t *msx, uint8_t slot, uint32_t size) {
         uint32_t new_cap = (size <= MSX_CART_INRAM_MAX) ? MSX_CART_INRAM_MAX : size;
         uint8_t *fresh = (uint8_t *)cheap_malloc(new_cap);
         if (!fresh) return NULL;
-        free(msx->cart[slot]);
+        cart_rom_free(msx->cart[slot]);
         msx->cart[slot] = fresh;
         msx->cart_alloc_cap[slot] = new_cap;
     }
@@ -1514,6 +1548,19 @@ uint8_t *msx_cart_alloc_exact(msx_state_t *msx, uint8_t slot, uint32_t size) {
     msx->cart_alloc_cap[slot] = size;
     msx->cart_size[slot] = size;
     return msx->cart[slot];
+}
+
+/* Like msx_cart_alloc_exact(), but the ROM (<= 32KB) stays where it is, in
+ * flash: no C heap. Follow with msx_cart_finalize(). */
+bool msx_set_cart_rom(msx_state_t *msx, uint8_t slot, const uint8_t *rom, uint32_t size) {
+    if (!msx->initialized || slot > 1 || !rom || size == 0 || size > MSX_CART_INRAM_MAX) return false;
+    msx_eject_cart(msx, slot);
+    free(msx->cart_cache[slot]);
+    msx->cart_cache[slot] = NULL;
+    msx->cart[slot] = (uint8_t *)rom;
+    msx->cart_alloc_cap[slot] = 0;   /* never reused as a RAM buffer */
+    msx->cart_size[slot] = size;
+    return true;
 }
 
 bool msx_cart_finalize(msx_state_t *msx, uint8_t slot, uint8_t mapper) {
@@ -1640,7 +1687,7 @@ void msx_eject_cart(msx_state_t *msx, uint8_t slot) {
      * (below) frees it explicitly, since a small in-RAM cart never
      * touches it and permanently reserving it there would eat into the
      * small-cart C-heap budget instead. */
-    free(msx->cart[slot]);
+    cart_rom_free(msx->cart[slot]);
     msx->cart[slot]         = NULL;
     msx->cart_alloc_cap[slot] = 0;
     msx->cart_paged[slot] = false;
@@ -2030,6 +2077,7 @@ void msx_set_backlight(msx_state_t *msx, bool on) {
     gpio_put(msx->spi_bl_pin, on ? 1 : 0);
 }
 
+#ifndef MSX_BOARD_PIZERO   /* scaled LCD path; no LCD on PiZero */
 /* Nearest-neighbor scale a batch of `n_rows` output rows starting at
  * output row `oy0` (MSX_DISP_W wide each) into `dst`. Source row for each
  * maps as `oy * MSX_SCREEN_H / MSX_DISP_H` (exact 2:3). */
@@ -2135,6 +2183,9 @@ void msx_render_to_display(msx_state_t *msx) {
      * while it completes, then calls msx_wait_display(). */
     dma_active_cs_pin = (int)msx->spi_cs_pin;
 }
+#else
+void msx_render_to_display(msx_state_t *msx) { (void)msx; }
+#endif
 
 /* -----------------------------------------------------------------------
  * msx_render_to_display_1to1 — native 256x192 framebuf, centered, single

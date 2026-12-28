@@ -197,20 +197,12 @@ endif()
 #     rationale and doc/memory_usage.md §9 for the project-level
 #     writeup.
 #
-#     2026-10-17: trial scope is pico2 + pico2_piousb, NOT pizero. A
-#     previous attempt at freezing pizero's menu modules (2026-09-30,
-#     since reverted — see src/msx/boards/WAVESHARE_RP2350_PIZERO/
-#     mpconfigboard.cmake's own writeup) caused an unexplained,
-#     reproducible real-hardware USB/REPL connection regression; root
-#     cause was never confirmed. pico2_piousb was deliberately added to
-#     this trial (2026-10-17, at the user's explicit request) specifically
-#     to test whether that regression was tied to UART REPL (plain pico2
-#     still uses it; pico2_piousb/pizero both use native USB CDC REPL
-#     instead, freed up by moving the keyboard to PIO-USB) — i.e. to
-#     compare the two REPL transports directly rather than assume either
-#     is safe. pizero itself stays excluded until pico2_piousb's own
-#     real-hardware result is in — do not widen this condition to pizero
-#     without that confirmation.
+#     All boards. pizero was left out until 2026-12-28: a first attempt
+#     (2026-09-30, menu modules only) coincided with unexplained
+#     mpremote/UART connection failures. Its REPL has since moved from
+#     UART to native USB CDC, which the frozen pico2 PIO-USB build also
+#     uses without trouble, and the frozen build runs on real hardware.
+#     A .py file in the device's root still overrides its frozen copy.
 #
 #     $(MSX_MP_DIR) resolves to this project's mp/ directory, copied
 #     locally by bldfrm_msx.sh alongside src/ (same reasoning as that
@@ -220,9 +212,7 @@ endif()
 get_filename_component(MSX_MP_DIR "${CMAKE_CURRENT_LIST_DIR}/../../mp" ABSOLUTE)
 set(MICROPY_MANIFEST_MSX_MP_DIR ${MSX_MP_DIR})
 
-if(NOT MSX_IS_PIZERO)
-    set(MICROPY_FROZEN_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/manifest_freeze.py")
-endif()
+set(MICROPY_FROZEN_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/manifest_freeze.py")
 
 # ============================================================
 # 1) MSX emulator core + third-party libraries (INTERFACE)
@@ -380,15 +370,10 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "-O3"
 )
 
-# emu2413 (2026-11-12): on Pico 2 -Os, not -O3 — its per-sample path runs
-# from RAM there (see the note at the top of emu2413.c), and at -O3 that
-# path alone was ~4.6KB, more than the GC heap's 64KB floor leaves room
-# for. PiZero runs it from flash on core0, so it keeps -O3.
-if(MSX_IS_PIZERO)
-    set(MSX_EMU2413_OPT "-O3")
-else()
-    set(MSX_EMU2413_OPT "-Os;-finline-functions;-finline-limit=200")
-endif()
+# emu2413 (2026-11-12): -Os, not -O3 — its per-sample path runs from RAM
+# (see the note at the top of emu2413.c), and at -O3 that path alone was
+# ~4.6KB, more than the GC heap's 64KB floor leaves room for.
+set(MSX_EMU2413_OPT "-Os;-finline-functions;-finline-limit=200")
 set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/emu2413/emu2413.c
     PROPERTIES COMPILE_OPTIONS "${MSX_EMU2413_OPT}"

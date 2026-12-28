@@ -80,7 +80,7 @@ def step(name, fn):
     h, t = msx.dvi_debug()[0], time.ticks_us()
     fn()
     us = time.ticks_diff(time.ticks_us(), t)
-    beats, late = msx.dvi_debug()
+    beats, late = msx.dvi_debug()[:2]
     print("--- %s: %d ms, %d scanlines/s (about %d expected), late=%d, %d/s after"
           % (name, us // 1000, (beats - h) * 1000000 // us, EXPECTED, late, rate(100)))
 

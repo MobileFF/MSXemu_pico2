@@ -28,8 +28,6 @@
 #   ./bldfrm_msx.sh pico2_nativeusb   # Pico 2, native USB host — see 2026-10-11
 #                                     # section below
 #   ./bldfrm_msx.sh pizero            # Waveshare RP2350-PiZero
-#   ./bldfrm_msx.sh pizero gp22       # same, USB keyboard on header GP22/GP23
-#                                     # instead of the onboard PIO-USB port
 #
 # 2026-10-17: PIO-USB wiring is now this project's default/primary pico2
 # keyboard setup (more reliable in practice than the native USB host
@@ -53,7 +51,6 @@
 #                     → firmware/firmware_msx_nativeusb.uf2
 #   pizero          : ~/projects/micropython.msx/ports/rp2/build-WAVESHARE_RP2350_PIZERO/firmware.uf2
 #                     → firmware/firmware_msx_pizero.uf2
-#                       (pizero gp22: firmware/firmware_msx_pizero_gp22.uf2)
 #
 # To flash: hold BOOTSEL, plug USB, copy the .uf2 to the RPI-RP2 drive.
 #
@@ -65,10 +62,8 @@
 set -e
 
 TARGET="${1:-pico2}"
-VARIANT="${2:-}"
-PIO_USB_DP_PIN=28   # pizero only
-if [ -n "${VARIANT}" ] && [ "${TARGET} ${VARIANT}" != "pizero gp22" ]; then
-    echo "ERROR: unknown variant '${VARIANT}' for target '${TARGET}' (only 'pizero gp22' exists)"
+if [ -n "${2:-}" ]; then
+    echo "ERROR: unexpected argument '$2'"
     exit 1
 fi
 case "${TARGET}" in
@@ -122,10 +117,6 @@ case "${TARGET}" in
     pizero)
         MP_BOARD="WAVESHARE_RP2350_PIZERO"
         UF2_NAME="firmware_msx_pizero.uf2"
-        if [ "${VARIANT}" = "gp22" ]; then
-            PIO_USB_DP_PIN=22
-            UF2_NAME="firmware_msx_pizero_gp22.uf2"
-        fi
         ;;
     *)
         echo "ERROR: unknown target '${TARGET}' (expected: pico2, pico2w, pico2_nativeusb, pizero)"
@@ -190,7 +181,7 @@ fi
 # qstr pre-pass, same mechanism already proven for
 # MICROPY_HW_ENABLE_UART_REPL above.
 if [ "${TARGET}" = "pizero" ]; then
-    export CFLAGS_EXTRA="${CFLAGS_EXTRA:-} -DMSX_BOARD_PIZERO=1 -DPICO_PIO_USE_GPIO_BASE=1 -DMSX_PIO_USB_DP_PIN=${PIO_USB_DP_PIN}"
+    export CFLAGS_EXTRA="${CFLAGS_EXTRA:-} -DMSX_BOARD_PIZERO=1 -DPICO_PIO_USE_GPIO_BASE=1"
 fi
 
 # 2026-10-11: pico2's PIO-USB variant. MSX_USE_PIO_USB_HOST (the C-side
@@ -454,6 +445,8 @@ echo ""
 # lockup) — reverted after it caused a separate, real-hardware-confirmed
 # regression (intermittent mpremote/UART connection failures). See that
 # board's mpconfigboard.cmake for the full writeup.
+# 2026-12-28: pizero is frozen again, through the same manifest_freeze.py
+# as pico2 (see micropython_msx.cmake section 0b).
 
 # ── Clean previous build (forces cmake re-configure with current modules) ─────
 echo "[clean] Removing ${BUILD_DIR} …"
@@ -674,7 +667,8 @@ if [ -f "${UF2}" ]; then
             | awk '/^[0-9a-f]+ <.*>:$/ {f=$2; next}
                    f ~ /^<(dvi_dma_irq_handler|dvi_dma1_irq|dvi_scanline_pump|dvi_timing_state_advance|dvi_update_scanline_data_dma|tmds_encode_data_channel_16bpp)>:$/ && /_veneer>/ && !/__panic_veneer>/ {print f, $NF}')
         if [ -n "${DVI_FLASH_CALLS}" ] || \
-           ! arm-none-eabi-nm "${BUILD_DIR}/firmware.elf" | grep -q '^20.* dvi_dma_irq_handler$'; then
+           ! arm-none-eabi-nm "${BUILD_DIR}/firmware.elf" | grep -q '^20.* dvi_dma_irq_handler$' || \
+           ! arm-none-eabi-nm "${BUILD_DIR}/firmware.elf" | grep -q '^20.* msx_fm_core1_poll$'; then
             echo "=== Build FAILED (${TARGET}): DVI interrupt code calls into flash ==="
             echo "${DVI_FLASH_CALLS}"
             exit 1

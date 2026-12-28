@@ -6,11 +6,13 @@
 
 ### 追加
 
+- **PiZero: Pythonのコードをファームウェアに組み込んだ**(Pico 2版と同じ`src/msx/manifest_freeze.py`): `main.py`以外の`.py`の転送が不要になり、MicroPythonのメモリの空きが増える。実機で動作確認済み。以前の版から更新するときは、デバイスにある`main.py`と`boot.py`以外の`.py`を削除すること(残っていると古いコードが優先される)。
+- **メニューのAudio Settingsに「FM Volume」を追加**: FM音源の音量(`msx.ini` の `fm_volume`)をゲーム中に変更・保存できる。`msx.get_fm()` を追加。PiZeroで実機確認済み(Pico 2 / Pico 2 W版は実機未確認)。
 - **PiZero: メガロムに対応**(約1.5MBまで)。Pico 2と同じく内蔵フラッシュから直接読む(XIP)。実機確認済み。
-- **ブートプロトコル非対応のUSBキーボードに対応**: キーボード・タッチパッド・メディアキーを1つにまとめた無線キーボードの受信機などで、認識はされるのにキーが入力できなかった。HIDレポート記述子を読み、キーのデータがブートプロトコルと同じ並びなら使うようにした（レポートID付きや、2つのUSBパケットに分かれて届くものも可）。PiZeroの`gp22`版を除く全ファームウェアを再ビルド済み。PiZero版でキー入力の受信を実機確認済み。Pico 2 / Pico 2 W版は実機未確認。
+- **ブートプロトコル非対応のUSBキーボードに対応**: キーボード・タッチパッド・メディアキーを1つにまとめた無線キーボードの受信機などで、認識はされるのにキーが入力できなかった。HIDレポート記述子を読み、キーのデータがブートプロトコルと同じ並びなら使うようにした（レポートID付きや、2つのUSBパケットに分かれて届くものも可）。全ファームウェアを再ビルド済み。PiZero版でキー入力の受信を実機確認済み。Pico 2 / Pico 2 W版は実機未確認。
 - **USBキーボードの診断**(`mp/test/usb_kbd_diag.py`): 姉妹プロジェクトPB-1000から移植。`usb_host.dev_info()`、`hid_info()`、`hid_reports()`(全ビルド)と、`debug3()`、`debug4()`、`setup_log()`(PIO-USB版)を追加し、`debug()` を4要素から9要素に拡張した。実機では未確認。
 - **PiZero: USBキーボードの接続先を起動時に選択**(`msx.ini` の `usb_port=onboard|hat|both`): 接続先ごとにファームウェアを分ける必要がなくなった。`both`(本体とHATを同時に使う)は実験的。`usb_host.set_pins()` と `usb_host.ports()` を追加。`both` はキーボード1台で実機確認済み。
-- **PiZero: USBキーボードをGP22/GP23に接続するファームウェア**(`firmware/firmware_msx_pizero_gp22.uf2`、`bash bldfrm_msx.sh pizero gp22`): 40ピンヘッダ15/16番に配線したUSB-Aコネクタ(Pi Zero用HATなど)で使う。通常版は従来どおり本体のPIO-USBコネクタ(GP28/29)を使う。実機では未確認。
+- **PiZero: GP22/GP23接続専用のファームウェア(`firmware_msx_pizero_gp22.uf2`、`bldfrm_msx.sh pizero gp22`)を廃止**: 標準のファームウェアで`msx.ini`に`usb_port=hat`と書けば同じように使える。
 - **ハードウェアガイドに「7. HDMI ミラー出力」を追加**(`doc/hardware_guide.md`): 受信側への配線(SCK/MOSI/CS/GND)に加え、受信側のハードウェアリセット線(GP13 → 受信側 RUN)と、受信側の PICO-HDMI-PLUS の SW4(1秒長押しで受信側を再起動)を記載した。
 - **Z80 CALL/RSTフックによる拡張機構**: `/sd/msx/ext/`またはオンボードフラッシュの`/ext/`にモジュールを置くだけで起動時に自動読み込みされる(`mp/msx_ext.py`)。`main.py`の編集は不要。姉妹エミュレータPB-1000と同じ設計。
 - フック機構を補うデバッグ用API: `msx.debug_set_cpu()`(`msx.debug_cpu()`の書き戻し版。`msx.debug_cpu()`自体も`bc`/`de`/`hl`/`ix`/`iy`を返すようになった)、`msx.debug_poke()`、`msx.debug_get_slot()`/`msx.debug_set_slot()`。詳細は`doc/extension_api.md`/`doc/extension_api_en.md`参照。
@@ -20,6 +22,9 @@
 
 - **PiZero: 内蔵フラッシュへの書き込みで画面出力が止まる**(core1のクラッシュ。以前のメガロムのクラッシュの原因でもある): DVIの割り込み処理がフラッシュ上の補助関数を呼んでいた一方、MicroPythonは`_thread`以外で起動したcore1を書き込み中に待避させない。処理をすべてRAMに置き、`bldfrm_msx.sh`で確認するようにした。`mp/test/dvi_flash_test.py`で実機確認済み。
 - **PiZero: SDカードの読み込み中に画面が乱れる・No Signalになる**(メガロムのコピー中など): C版SDドライバのDMAが送信用の0xFFをフラッシュから読んでおり、フラッシュ待ちの間はDVIのDMAも止まっていた。0xFFをRAMに移した(`src/modsdcard_c.c`)。`mp/test/dvi_xip_copy_test.py`とエミュレータで実機確認済み。
+- **PiZero: FM音源を使うゲームが遅い**: YM2413をcore0がフラッシュ上のコードで合成していた。Pico 2と同じくcore1でRAMから実行するようにした(DVIの割り込みの合間に処理する)。両方がcore1に収まるよう、FM合成(PC上で出力が1サンプル単位で同一と確認。Pico 2にも効く)とDVIの行エンコードを軽くした。音は1フレーム(約17ms)遅れる。必要なRAM約10KBは、PiZeroでは使わないLCD用バッファなどを外して確保した。実機確認済み(FM-PACのデモで59.9FPS、core0の負荷77〜90%)。
+- **PiZero: `fm_rom=` が「16KB C heap alloc failed」で失敗する**: FM-BIOSをフラッシュにコピーして直接読むようにし、Cヒープを使わなくした(メガロム用領域の末尾16KBを専用に確保)。実機未確認。
+- **PiZero: GUI+P・GUI+ESC・メニューのDisplay Settingsが、存在しないLCDを初期化しようとする**(`TypeError: can't convert NoneType to int`。ホットキーではエミュレータが終了する)。ホットキーは何もしないようにし、メニュー項目は表示しないようにした。PiZeroで実機確認済み。
 - **USBキーボードのキー状態**: キーを押したまま抜くと押しっぱなしになる問題、複数のキーボードをつなぐと互いのキー状態を上書きする問題、同時押しが多すぎるときのエラー通知(ErrorRollOver)をキーとして扱う問題を修正。PIO-USB版では、ソフトリセット後に `usb_host.init()` を再度呼ぶとSOFが二重に送られる問題も修正。実機では未確認。
 - **ランタイムメニュー(GUI+F7)の実機クラッシュ**(`OSError: [Errno 5] EIO`): メインループはLCDのDMA転送を開始した直後、転送が完了する前にキーボードをポーリングする(高速化のための意図的なパイプライン化)。そのタイミングでメニューのホットキーが押されると、メニュー自身の最初の描画が同じDMAチャンネル・SPIペリフェラルを、前の転送の完了を待たずに再設定・再起動してしまっていた — これはHDMIブリッジとは無関係の競合状態で、当初の調査はHDMI側に焦点を当てていた。共有SPI1バスにメニューが触れる前に、進行中の転送を`msx.wait_display()`で確実に完了させることで修正。
 - **上記クラッシュ修正後に顕在化したカートリッジ差し替え失敗**(`cart_alloc() failed`): `MICROPY_C_HEAP_SIZE`の非圧縮アロケータが、小さいカートのブロックを解放した後でも32KBの確保に失敗することがあった(ヒープ全体では名目上の空きがあっても)。`msx_cart_alloc()`は、カート差し替えのたびに`free()`/`malloc()`するのではなく、容量を記録した1つのバッファを同一スロット内で使い回すよう変更(追加のRAM予算は不要 — 先にCヒープの拡大や静的バッファも試したが、いずれも同じ分だけ別のMicroPython GCヒープを圧迫し、起動時のモジュールimportが壊れる結果になった)。

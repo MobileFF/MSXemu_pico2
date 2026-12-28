@@ -268,13 +268,17 @@ Enables/disables the built-in SCC synthesis and sets its level relative to the P
 
 Enables/disables the built-in FM sound (YM2413) and sets its level (256 = default, 0-1024). Matches `msx.ini`'s `fm=` / `fm_volume=`.
 
+### `msx.get_fm() -> (bool, int)`
+
+Returns the on/off state and level set with `msx.set_fm()`.
+
 ### `msx.set_fm_id(enable: bool)`
 
 Whether an empty slot 2 answers the `"APRLOPLL"` ID (default False). Matches `msx.ini`'s `fm_id=`. There is no BIOS behind it; for software that calls the FM-BIOS use `msx_ui.load_fm_rom(path)` (`fm_rom=`: loads the 16KB FM-BIOS into slot 2 and returns the mapper name).
 
 ### `msx.fm_sync()` / `msx.fm_stats() -> (wait_us, render_us, log_overflow)`
 
-On Pico 2, waits until core1 has finished rendering FM audio (call it before writing flash, for example). `fm_stats()` returns the time core0 waited for core1 and core1's render time (both cumulative µs), plus the register-write log overflow count (all 0 on PiZero).
+Waits until core1 has finished rendering FM audio (call it before writing flash, for example). `fm_stats()` returns the time core0 waited for core1 and core1's render time (both cumulative µs), plus the register-write log overflow count. On PiZero the render time includes DVI interrupts that ran meanwhile.
 
 ### `msx.get_audio_clip_count() -> int`
 

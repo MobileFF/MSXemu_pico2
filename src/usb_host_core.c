@@ -456,7 +456,7 @@ static void __not_in_flash_func(pio_usb_sof_alarm_handler)(uint alarm_num) {
 
 #ifdef MSX_BOARD_PIZERO
 /* PIO-USB D+ pin (D- is always +1). 28 = the board's own PIO-USB Type-C
- * connector; "bldfrm_msx.sh pizero gp22" passes 22 for a USB-A connector
+ * connector; msx.ini usb_port=hat selects 22, a USB-A connector
  * wired to header pins 15/16 (GP22/GP23), e.g. on a Pi Zero HAT. */
 #ifndef MSX_PIO_USB_DP_PIN
 #define MSX_PIO_USB_DP_PIN 28

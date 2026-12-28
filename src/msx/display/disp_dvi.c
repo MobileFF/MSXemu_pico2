@@ -119,6 +119,7 @@
 
 #ifdef MSX_BOARD_PIZERO
 
+#include <string.h>
 #include "pico/multicore.h"
 #include "pico/sync.h"
 #include "pico/time.h"
@@ -177,7 +178,7 @@ static const struct dvi_serialiser_cfg pizero_dvi_cfg = {
  * time tmds_encode_data_channel_16bpp() returns, its output is already
  * safely in a TMDS buffer (queued to q_tmds_valid), and this scratch
  * row's previous content is no longer needed. */
-static uint16_t dvi_row_buf[DVI_FB_W];
+static uint16_t dvi_row_buf[DVI_FB_W] __attribute__((aligned(4)));
 
 static struct dvi_inst dvi0;
 static msx_state_t *dvi_msx = NULL;
@@ -190,6 +191,10 @@ static bool dvi_ready = false;
  * whether core1's DMA IRQ is even still alive at all, vs. having gone
  * completely silent (crashed/stuck). See msx_dvi_debug_info() below. */
 static volatile uint32_t dvi_heartbeat = 0;
+static volatile uint32_t dvi_pump_us = 0;   /* time spent in dvi_scanline_pump() */
+
+/* TMDS buffers that already hold an all-black row (see dvi_scanline_pump()). */
+static struct { uint32_t *buf; bool black; } dvi_buf_info[DVI_N_TMDS_BUFFERS];
 
 /* -----------------------------------------------------------------------
  * dvi_scanline_pump — the entire DVI "producer + encoder" in one
@@ -203,6 +208,11 @@ static volatile uint32_t dvi_heartbeat = 0;
  * (mirroring dvi.c's own file-static _dvi_prepare_scanline_16bpp()),
  * and pushes the result to q_tmds_valid. Runs in interrupt context, so
  * kept to cheap, bounded-time work only (no malloc, no blocking calls).
+ *
+ * 2026-12-28: core1 also renders the YM2413, so this was made cheaper:
+ * pixels are converted two at a time, dvi_row_buf's left/right borders are
+ * written once at init, and a black top/bottom row is not encoded again if
+ * the TMDS buffer already holds one (40 of the 48 rows per frame).
  *
  * 2026-09-26 real-hardware finding — __not_in_flash_func is mandatory
  * here: dvi.c's own dvi_dma_irq_handler() (the caller, invoked every
@@ -227,34 +237,39 @@ static volatile uint32_t dvi_heartbeat = 0;
  * ----------------------------------------------------------------------- */
 static void __attribute__((flatten)) __not_in_flash_func(dvi_scanline_pump)(void) {
     static uint y = 0;
-
-    if (y < DVI_BORDER_Y || y >= DVI_BORDER_Y + MSX_SCREEN_H) {
-        for (int x = 0; x < DVI_FB_W; x++) {
-            dvi_row_buf[x] = dvi_border565;
-        }
-    } else {
-        const uint16_t *src = &dvi_msx->framebuf[dvi_msx->framebuf_ready_idx]
-                                                  [(size_t)(y - DVI_BORDER_Y) * MSX_SCREEN_W];
-        for (int x = 0; x < DVI_BORDER_X; x++) {
-            dvi_row_buf[x] = dvi_border565;
-        }
-        for (int x = 0; x < MSX_SCREEN_W; x++) {
-            uint16_t v = src[x];
-            dvi_row_buf[DVI_BORDER_X + x] = (uint16_t)((v >> 8) | (v << 8));  /* undo the LCD's byte-swap */
-        }
-        for (int x = DVI_BORDER_X + MSX_SCREEN_W; x < DVI_FB_W; x++) {
-            dvi_row_buf[x] = dvi_border565;
-        }
-    }
+    const uint32_t t0 = time_us_32();
 
     uint32_t *tmdsbuf;
     if (queue_try_remove_u32(&dvi0.q_tmds_free, &tmdsbuf)) {
-        const uint32_t *scanbuf = (const uint32_t *)dvi_row_buf;
-        uint pixwidth = dvi0.timing->h_active_pixels;              /* 640 */
-        uint words_per_channel = pixwidth / DVI_SYMBOLS_PER_WORD;  /* 320 */
-        tmds_encode_data_channel_16bpp(scanbuf, tmdsbuf + 0 * words_per_channel, pixwidth / 2, DVI_16BPP_BLUE_MSB,  DVI_16BPP_BLUE_LSB );
-        tmds_encode_data_channel_16bpp(scanbuf, tmdsbuf + 1 * words_per_channel, pixwidth / 2, DVI_16BPP_GREEN_MSB, DVI_16BPP_GREEN_LSB);
-        tmds_encode_data_channel_16bpp(scanbuf, tmdsbuf + 2 * words_per_channel, pixwidth / 2, DVI_16BPP_RED_MSB,   DVI_16BPP_RED_LSB  );
+        const bool black = y < DVI_BORDER_Y || y >= DVI_BORDER_Y + MSX_SCREEN_H;
+        int n = 0;
+        while (n < DVI_N_TMDS_BUFFERS - 1 && dvi_buf_info[n].buf != tmdsbuf && dvi_buf_info[n].buf) n++;
+
+        if (!(black && dvi_buf_info[n].buf == tmdsbuf && dvi_buf_info[n].black)) {
+            uint32_t *dst = (uint32_t *)&dvi_row_buf[DVI_BORDER_X];
+            if (black) {
+                const uint32_t v = dvi_border565 * 0x10001u;
+                for (uint i = 0; i < MSX_SCREEN_W / 2; i++) dst[i] = v;
+            } else {
+                const uint32_t *src = (const uint32_t *)
+                    &dvi_msx->framebuf[dvi_msx->framebuf_ready_idx][(y - DVI_BORDER_Y) * MSX_SCREEN_W];
+                /* undo the LCD's byte-swap, 8 pixels per turn */
+                for (const uint32_t *end = src + MSX_SCREEN_W / 2; src != end; src += 4, dst += 4) {
+                    uint32_t a = src[0], b = src[1], c = src[2], d = src[3];
+                    __asm__("rev16 %0, %0\n rev16 %1, %1\n rev16 %2, %2\n rev16 %3, %3"
+                            : "+r"(a), "+r"(b), "+r"(c), "+r"(d));
+                    dst[0] = a; dst[1] = b; dst[2] = c; dst[3] = d;
+                }
+            }
+            const uint32_t *scanbuf = (const uint32_t *)dvi_row_buf;
+            uint pixwidth = dvi0.timing->h_active_pixels;              /* 640 */
+            uint words_per_channel = pixwidth / DVI_SYMBOLS_PER_WORD;  /* 320 */
+            tmds_encode_data_channel_16bpp(scanbuf, tmdsbuf + 0 * words_per_channel, pixwidth / 2, DVI_16BPP_BLUE_MSB,  DVI_16BPP_BLUE_LSB );
+            tmds_encode_data_channel_16bpp(scanbuf, tmdsbuf + 1 * words_per_channel, pixwidth / 2, DVI_16BPP_GREEN_MSB, DVI_16BPP_GREEN_LSB);
+            tmds_encode_data_channel_16bpp(scanbuf, tmdsbuf + 2 * words_per_channel, pixwidth / 2, DVI_16BPP_RED_MSB,   DVI_16BPP_RED_LSB  );
+            dvi_buf_info[n].buf = tmdsbuf;
+            dvi_buf_info[n].black = black;
+        }
         queue_try_add_u32(&dvi0.q_tmds_valid, &tmdsbuf);
     }
     /* If no free TMDS buffer was available, this scanline is simply
@@ -265,6 +280,7 @@ static void __attribute__((flatten)) __not_in_flash_func(dvi_scanline_pump)(void
      * one buffer per unique scanline from then on. */
 
     dvi_heartbeat++;
+    dvi_pump_us += time_us_32() - t0;
     y = (y + 1 == DVI_FB_H) ? 0 : (y + 1);
 }
 
@@ -284,6 +300,10 @@ static volatile bool dvi_core1_in_ram = false;
  * then misses the DMA IRQ for ~45ms per sector while the DMA control
  * channels run on past the end of their block lists.
  *
+ * 2026-12-28: the idle loop also renders the YM2413 (msx_core.c). That uses
+ * code in flash, so core0 calls msx_fm_sync() before writing flash. Render
+ * plus DVI IRQ need ~400 bytes of core1's stack (SCRATCH_X, ~2KB usable).
+ *
  * bldfrm_msx.sh checks the built image for calls from these functions into
  * flash. */
 static void __attribute__((noinline)) __not_in_flash_func(core1_dvi_main)(void) {
@@ -292,6 +312,7 @@ static void __attribute__((noinline)) __not_in_flash_func(core1_dvi_main)(void) 
     dvi_core1_in_ram = true;
     __sev();
     while (true) {
+        msx_fm_core1_poll();   /* YM2413 render, preempted by the DVI IRQ */
         __wfe();
     }
 }
@@ -330,6 +351,9 @@ bool msx_init_display_hardware_dvi(msx_state_t *msx) {
      * (running in core1's IRQ) from making progress. spin_lock_claim_
      * unused() instead reserves a spinlock from the dedicated-use range
      * (24-31), which nothing else in the firmware can also be handed. */
+    for (int x = 0; x < DVI_FB_W; x++) dvi_row_buf[x] = dvi_border565;
+    memset(dvi_buf_info, 0, sizeof(dvi_buf_info));
+
     dvi0.timing = &dvi_timing_640x480p_60hz;
     dvi0.ser_cfg = pizero_dvi_cfg;
     dvi0.scanline_callback = dvi_scanline_pump;
@@ -350,6 +374,7 @@ bool msx_init_display_hardware_dvi(msx_state_t *msx) {
     dvi_core1_in_ram = false;
     multicore_launch_core1(core1_dvi_main);
     while (!dvi_core1_in_ram) tight_loop_contents();
+    msx_fm_core1_ready();
 
     dvi_ready = true;
     msx->display_ready = true;  /* reused as the generic "a display backend is up" flag */
@@ -377,9 +402,10 @@ void msx_render_to_display_dvi(msx_state_t *msx) {
  * framebuf, or the late_scanline_ctr trap — see *late_ctr) rather than a
  * dead core1.
  * ----------------------------------------------------------------------- */
-void msx_dvi_debug_info(uint32_t *heartbeat, uint32_t *late_ctr) {
+void msx_dvi_debug_info(uint32_t *heartbeat, uint32_t *late_ctr, uint32_t *pump_us) {
     *heartbeat = dvi_heartbeat;
     *late_ctr = dvi0.late_scanline_ctr;
+    *pump_us = dvi_pump_us;
 }
 
 #endif /* MSX_BOARD_PIZERO */

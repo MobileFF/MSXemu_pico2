@@ -289,7 +289,7 @@ typedef bool (*msx_cart_fetch_fn)(void *userdata, uint8_t slot,
  * from synthesizing at one rate while playing at another. */
 #define MSX_AUDIO_RATE      22222u
 /* samples per frame = 22222 / 60 = ~370.4; buffer with margin */
-#define MSX_AUDIO_BUF_SIZE  512u
+#define MSX_AUDIO_BUF_SIZE  384u   /* one frame: at most ceil(22222/60) = 371 */
 
 /* -----------------------------------------------------------------------
  * MSX system state
@@ -409,7 +409,7 @@ typedef struct {
      * the buffer NOT indexed by framebuf_ready_idx, then flips the index
      * at the end; the display/render functions always read
      * framebuf[framebuf_ready_idx] (the most recently completed frame). */
-    uint16_t framebuf[2][MSX_SCREEN_W * MSX_SCREEN_H];
+    uint16_t framebuf[2][MSX_SCREEN_W * MSX_SCREEN_H] __attribute__((aligned(4)));
     uint8_t  framebuf_ready_idx;
 
     /* Pre-computed TMS9918 palette → RGB565 (big-endian) */
@@ -418,6 +418,7 @@ typedef struct {
     /* Per-scanline pixel row buffer (reused each scanline) */
     uint8_t  scanline_buf[MSX_SCREEN_W];
 
+#ifndef MSX_BOARD_PIZERO   /* LCD only; ~6.9KB PiZero needs for its GC heap */
     /* Scaled (1.5x) output staging buffers, MSX_DISP_ROW_BATCH rows each —
      * double-buffered so the CPU can build the next batch while DMA sends
      * the current one. */
@@ -426,6 +427,7 @@ typedef struct {
     /* Precomputed output-column -> source-column mapping for display
      * scaling (avoids a division per pixel in the hot render path). */
     uint16_t disp_col_src[MSX_DISP_W];
+#endif
 
     /* Timing */
     uint32_t frame_tcycles;              /* T-states elapsed in current frame */
@@ -571,6 +573,7 @@ uint8_t *msx_cart_alloc(msx_state_t *msx, uint8_t slot, uint32_t size);
  * MSX_CART_INRAM_MAX, no reuse) — for the 16KB FM-BIOS ROM kept in slot 2
  * (msx.ini fm_rom=). Follow with msx_cart_finalize(). */
 uint8_t *msx_cart_alloc_exact(msx_state_t *msx, uint8_t slot, uint32_t size);
+bool msx_set_cart_rom(msx_state_t *msx, uint8_t slot, const uint8_t *rom, uint32_t size);
 bool msx_cart_finalize(msx_state_t *msx, uint8_t slot, uint8_t mapper);
 
 /* Register the callback used to fetch an 8KB page from backing storage
@@ -639,10 +642,14 @@ void msx_set_fm_id(msx_state_t *msx, bool enable);
  * after poking slot_select or other memory-map state from outside. */
 void msx_rmap_update(msx_state_t *msx);
 
-/* Pico 2 (YM2413 rendered on core1): wait until core1 has finished the
+/* YM2413 is rendered on core1: wait until core1 has finished the
  * frame it is rendering and is idling in RAM. Call before anything that
  * may write flash from Python (e.g. the runtime menu). No-op elsewhere. */
 void msx_fm_sync(void);
+/* Renders the pending YM2413 frame; core1 only (PiZero: disp_dvi.c calls it
+ * from its idle loop, after msx_fm_core1_ready() on core0). */
+void msx_fm_core1_poll(void);
+void msx_fm_core1_ready(void);
 /* Register writes dropped because one frame logged more than the
  * per-frame limit (diagnostic; 0 on boards without the core1 path). */
 uint32_t msx_fm_log_overflow(void);
@@ -792,7 +799,7 @@ void msx_render_to_display_dvi(msx_state_t *msx);
 /* 2026-09-26 real-hardware bring-up diagnostic aid — see disp_dvi.c's own
  * comment above msx_dvi_debug_info(). modmsx.c exposes this as
  * msx.dvi_debug() -> (heartbeat, late_scanline_ctr). */
-void msx_dvi_debug_info(uint32_t *heartbeat, uint32_t *late_ctr);
+void msx_dvi_debug_info(uint32_t *heartbeat, uint32_t *late_ctr, uint32_t *pump_us);
 #endif
 
 /* 2026-09-05: LCD backlight on/off (spi_bl_pin GPIO only, no bus access).

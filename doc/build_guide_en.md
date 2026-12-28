@@ -126,15 +126,15 @@ See `usage_guide_en.md` for `config.txt` details.
 
 ## Transferring Python Files to the Device
 
-Use `mpremote` to copy the files under `mp/` onto the Pico's filesystem (root `/`).
+Every firmware (Pico 2, and PiZero since 2026-12-28) has the Python code built in. Only `main.py` has to be copied to the device's filesystem (root `/`), with `mpremote`.
 
 ```bash
 mpremote connect /dev/ttyUSB0 fs cp mp/main.py :main.py
-mpremote connect /dev/ttyUSB0 fs cp mp/msx_menu.py :msx_menu.py
-mpremote connect /dev/ttyUSB0 fs cp mp/msx_keymap.py :msx_keymap.py
 ```
 
 > The serial port name (`/dev/ttyUSB0`, etc.) varies by environment — check with `ls /dev/ttyUSB*`. It can change when you unplug/replug a USB-UART adapter.
+
+> A `.py` file of the same name in the device's root takes precedence over the built-in one. Copying a changed file is handy during development, but old files left behind keep a new firmware's code from being used. After updating the firmware, delete every built-in `.py` (everything except `main.py` and `boot.py`) from the device.
 
 After transferring, it's worth verifying the byte count matches (`mpremote fs cp` occasionally truncates a transfer):
 

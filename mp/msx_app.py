@@ -602,7 +602,8 @@ def poll_keyboard():
     # keystroke. Edge-triggered so holding the combo doesn't keep
     # toggling.
     display_toggle_down = gui_down and HID_P in kc
-    if display_toggle_down and not _display_held:
+    # Nothing to switch or reinit on pizero ('dvi': no LCD, no HDMI bridge).
+    if display_toggle_down and not _display_held and _display_mode != 'dvi':
         # Drain whatever the *previous* frame's render_to_hdmi() left
         # in-flight before init_display_hardware()/init_hdmi_output()
         # reconfigure the shared SPI1 peripheral out from under it —
@@ -646,7 +647,7 @@ def poll_keyboard():
     # slower and heap-hungrier than this needs to be for what's meant to
     # be a quick recovery action. Edge-triggered.
     reinit_down = gui_down and HID_ESC in kc
-    if reinit_down and not _reinit_held:
+    if reinit_down and not _reinit_held and _display_mode != 'dvi':
         # See GUI+P's identical wait_display() comment above.
         msx.wait_display()
         if _display_mode == 'hdmi':

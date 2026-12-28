@@ -24,3 +24,12 @@ bool cart_xip_begin(uint32_t size);
 bool cart_xip_write_sector(uint32_t index, const uint8_t *buf);
 const uint8_t *cart_xip_commit(const char *path, size_t path_len, uint32_t size,
                                uint8_t *scratch_page);
+
+#if defined(MSX_BOARD_PIZERO) && MSX_BOARD_PIZERO
+/* PiZero: 16KB reserved behind the Mega ROM region for the FM-BIOS (msx.ini
+ * fm_rom=). put() writes 4KB sector `index` unless it already holds `buf`;
+ * *written is set if it had to write. false if the flash has no room. */
+#define CART_XIP_FM_SIZE 0x4000u
+const uint8_t *cart_xip_fm_rom(void);
+bool cart_xip_fm_put(uint32_t index, const uint8_t *buf, bool *written);
+#endif

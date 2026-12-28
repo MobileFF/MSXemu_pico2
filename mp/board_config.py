@@ -107,7 +107,7 @@ if BOARD == "pizero":
     USB_HOST_DP_PIN = 28  # D-, if needed, is always this + 1 (GPIO29)
     # msx.ini usb_port= -> D+ pins for usb_host.set_pins(). Without it the
     # build-time default applies (MSX_PIO_USB_DP_PIN in src/usb_host_core.c:
-    # 28, or 22 for "bldfrm_msx.sh pizero gp22"). "both" is experimental.
+    # 28 = the onboard connector). "both" is experimental.
     USB_HOST_PORTS = {"onboard": (28,), "hat": (22,), "both": (28, 22)}
 
     AUDIO_PIN = 14  # header pin 7; default, override with msx.ini: audio_pin=
